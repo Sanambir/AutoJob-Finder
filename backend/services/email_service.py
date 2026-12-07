@@ -1,167 +1,194 @@
 """
-Email service — called directly by the search pipeline and /send-email router.
+Outgoing email: one SMTP helper plus the HTML for each message type.
+
+Every value that comes from users, job boards or the AI is passed through
+html.escape before it goes into a template, and links are limited to http(s).
 """
-import re
+import html
+import logging
 import smtplib
-from email import encoders
-from email.mime.base import MIMEBase
-from email.mime.multipart import MIMEMultipart
+import ssl
 from email.mime.text import MIMEText
+from typing import Iterable, List, Tuple
+from urllib.parse import urlparse
 
-from config import SMTP_EMAIL, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT
-import os
+from config import (
+    FRONTEND_URL, SMTP_EMAIL, SMTP_FROM_EMAIL, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT,
+)
 
-SMTP_FROM_EMAIL = os.getenv("SMTP_FROM_EMAIL", SMTP_EMAIL)
-from services.pdf_service import generate_cover_letter_pdf
+logger = logging.getLogger(__name__)
+
+_SMTP_TIMEOUT = 10  # seconds
 
 
-async def send_match_email(
-    recipient_email: str,
-    applicant_name: str,
-    job_title: str,
-    company_name: str,
-    job_url: str,
-    resume_suggestions: str,
-    cover_letter: str,
-    match_score: int,
-) -> dict:
+# ── Transport ─────────────────────────────────────────────────────────────────
+
+def smtp_configured() -> bool:
+    return bool(SMTP_EMAIL and SMTP_PASSWORD)
+
+
+def _one_line(value: str) -> str:
+    """Strip CR/LF so user-supplied text cannot inject extra mail headers."""
+    return " ".join(str(value).splitlines()).strip()
+
+
+def send_email(to: str, subject: str, html_body: str) -> bool:
+    """Send an HTML email (blocking; call via asyncio.to_thread from async code).
+
+    Returns False when SMTP is not configured. Raises on SMTP errors so the
+    caller can decide how to record the failure.
     """
-    Send a match notification email with cover letter PDF attachment.
+    if not smtp_configured():
+        logger.warning("SMTP not configured; not sending '%s' to %s", subject, to)
+        return False
 
-    Returns {"status": "sent", "recipient": recipient_email} on success.
-    Returns {"status": "skipped", "reason": "..."} if SMTP is not configured.
-    Raises smtplib.SMTPAuthenticationError or generic Exception on failure.
-    """
-    if not SMTP_EMAIL or not SMTP_PASSWORD:
-        # Gracefully skip email instead of crashing the whole pipeline
-        return {"status": "skipped", "reason": "SMTP credentials not configured"}
-    cover_bytes = generate_cover_letter_pdf(applicant_name, cover_letter)
+    msg = MIMEText(html_body, "html", "utf-8")
+    msg["Subject"] = _one_line(subject)
+    msg["From"]    = f"WorkfinderX <{SMTP_FROM_EMAIL}>"
+    msg["To"]      = _one_line(to)
 
-    raw_lines = resume_suggestions.strip().splitlines()
-    suggestion_items = ""
-    for line in raw_lines:
-        line = line.strip()
-        if not line:
-            continue
-        clean = re.sub(r"^\d+[\\.)] *", "", line)
-        suggestion_items += f"<li style='margin-bottom:10px;color:#c9c9c9;'>{clean}</li>\n"
-
-    # Accent colour matches website badge system
-    if match_score >= 75:
-        score_color = "#34d399"   # green — emailed badge
-    elif match_score >= 50:
-        score_color = "#fbbf24"   # yellow — tailoring badge
+    if int(SMTP_PORT) == 465:
+        ctx = ssl.create_default_context()
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=_SMTP_TIMEOUT) as s:
+            s.login(SMTP_EMAIL, SMTP_PASSWORD)
+            s.sendmail(SMTP_FROM_EMAIL, [to], msg.as_string())
     else:
-        score_color = "#f87171"   # red — error badge
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=_SMTP_TIMEOUT) as s:
+            s.ehlo()
+            s.starttls(context=ssl.create_default_context())
+            s.login(SMTP_EMAIL, SMTP_PASSWORD)
+            s.sendmail(SMTP_FROM_EMAIL, [to], msg.as_string())
+    return True
 
-    job_link_html = ""
-    if job_url:
-        job_link_html = f"""
-        <div style="text-align:center; margin:28px 0;">
-          <a href="{job_url}"
-             style="display:inline-block; padding:12px 28px; background:#ffffff;
-                    color:#111111; text-decoration:none; border-radius:10px;
-                    font-weight:700; font-size:13px; letter-spacing:.5px;">
-            View Job Posting →
-          </a>
-        </div>"""
 
-    html_body = f"""<!DOCTYPE html>
-<html>
-<head><meta charset="UTF-8"></head>
+# ── Template helpers ──────────────────────────────────────────────────────────
+
+def _e(value) -> str:
+    return html.escape(str(value or ""), quote=True)
+
+
+def _safe_url(url: str) -> str:
+    """Return the URL only if it is http(s); anything else becomes empty."""
+    try:
+        parsed = urlparse(url or "")
+    except ValueError:
+        return ""
+    return url if parsed.scheme in ("http", "https") and parsed.netloc else ""
+
+
+def _layout(heading: str, inner_html: str) -> str:
+    return f"""<!DOCTYPE html>
+<html><head><meta charset="UTF-8"></head>
 <body style="margin:0;padding:0;background:#0a0a0a;font-family:'Helvetica Neue',Arial,sans-serif;">
   <div style="max-width:600px;margin:40px auto;background:#111111;border-radius:16px;
-              overflow:hidden;border:1px solid rgba(255,255,255,0.08);">
-
-    <!-- Header -->
-    <div style="padding:28px 32px;border-bottom:1px solid rgba(255,255,255,0.06);
-                display:flex;align-items:center;gap:12px;">
-      <div style="width:36px;height:36px;background:rgba(255,255,255,0.05);border-radius:10px;
-                  display:flex;align-items:center;justify-content:center;
-                  border:1px solid rgba(255,255,255,0.08);font-size:18px;line-height:36px;text-align:center;">
-        &#9889;
-      </div>
-      <div>
-        <p style="margin:0;font-size:15px;font-weight:700;color:#ffffff;letter-spacing:-.3px;">WorkfinderX</p>
-        <p style="margin:2px 0 0;font-size:11px;color:rgba(255,255,255,0.35);text-transform:uppercase;letter-spacing:.8px;">Job Match Report</p>
-      </div>
-    </div>
-
-    <!-- Score + Job -->
-    <div style="padding:28px 32px;">
-      <div style="background:#1a1a1a;border-radius:12px;padding:20px 24px;
-                  margin-bottom:24px;border-left:3px solid {score_color};
-                  display:flex;align-items:center;gap:20px;">
-        <div style="text-align:center;min-width:64px;">
-          <p style="margin:0;font-size:40px;font-weight:900;color:{score_color};line-height:1;">{match_score}</p>
-          <p style="margin:2px 0 0;font-size:10px;color:rgba(255,255,255,0.3);text-transform:uppercase;letter-spacing:.8px;">% Match</p>
-        </div>
-        <div style="border-left:1px solid rgba(255,255,255,0.08);padding-left:20px;">
-          <p style="margin:0;font-size:16px;font-weight:700;color:#ffffff;">{job_title}</p>
-          <p style="margin:4px 0 0;font-size:13px;color:rgba(255,255,255,0.45);">{company_name}</p>
-        </div>
-      </div>
-
-      {job_link_html}
-
-      <!-- Resume Tips -->
-      <div style="margin-bottom:24px;">
-        <p style="margin:0 0 14px;font-size:11px;font-weight:600;color:rgba(255,255,255,0.35);
-                  text-transform:uppercase;letter-spacing:.8px;">Resume Edit Suggestions</p>
-        <ol style="margin:0;padding-left:18px;font-size:13px;color:#c9c9c9;line-height:1.75;">
-          {suggestion_items}
-        </ol>
-      </div>
-
-      <!-- Attachment note -->
-      <div style="background:#1a1a1a;border-radius:10px;padding:14px 18px;
-                  border:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;gap:10px;">
-        <span style="font-size:16px;">📄</span>
-        <div>
-          <p style="margin:0;font-size:13px;font-weight:600;color:#ffffff;">Cover_Letter.pdf attached</p>
-          <p style="margin:2px 0 0;font-size:11px;color:rgba(255,255,255,0.3);">
-            AI-tailored for {job_title} at {company_name}
-          </p>
-        </div>
-      </div>
-    </div>
-
-    <!-- Footer -->
-    <div style="padding:16px 32px;border-top:1px solid rgba(255,255,255,0.05);text-align:center;">
-      <p style="margin:0;font-size:11px;color:rgba(255,255,255,0.2);">
-        Sent automatically by WorkfinderX · ENCRYPTED_PIPELINE_V1.0
-      </p>
-    </div>
+              border:1px solid rgba(255,255,255,0.08);padding:32px;color:#e5e2e1;">
+    <p style="margin:0 0 4px;font-size:15px;font-weight:700;color:#ffffff;">WorkfinderX</p>
+    <h2 style="margin:0 0 20px;font-size:20px;color:#ffffff;">{heading}</h2>
+    {inner_html}
   </div>
-</body>
-</html>"""
+</body></html>"""
 
 
-    msg = MIMEMultipart("mixed")
-    msg["From"] = f"WorkfinderX <{SMTP_FROM_EMAIL}>"
-    msg["To"] = recipient_email
-    msg["Subject"] = f"🎯 {match_score}% Match – {job_title} at {company_name} | WorkfinderX"
-    msg.attach(MIMEText(html_body, "html"))
+def _button(url: str, label: str) -> str:
+    url = _safe_url(url)
+    if not url:
+        return ""
+    return (
+        f'<a href="{_e(url)}" style="display:inline-block;background:#ffffff;color:#111111;'
+        f'font-weight:700;font-size:13px;padding:10px 20px;border-radius:10px;'
+        f'text-decoration:none;margin-right:8px;">{_e(label)}</a>'
+    )
 
-    part = MIMEBase("application", "pdf")
-    part.set_payload(cover_bytes)
-    encoders.encode_base64(part)
-    part.add_header("Content-Disposition", 'attachment; filename="Cover_Letter.pdf"')
-    msg.attach(part)
 
-    # Port 465 = implicit SSL (SMTP_SSL). Port 587 / 2525 = STARTTLS.
-    timeout = 10  # seconds — never hang the pipeline
-    if int(SMTP_PORT) == 465:
-        import ssl as _ssl
-        ctx = _ssl.create_default_context()
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=timeout) as server:
-            server.login(SMTP_EMAIL, SMTP_PASSWORD)
-            server.sendmail(SMTP_FROM_EMAIL, recipient_email, msg.as_string())
-    else:
-        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=timeout) as server:
-            server.ehlo()
-            server.starttls()
-            server.login(SMTP_EMAIL, SMTP_PASSWORD)
-            server.sendmail(SMTP_FROM_EMAIL, recipient_email, msg.as_string())
+# ── Account emails (background tasks: log failures, never raise) ─────────────
 
-    return {"status": "sent", "recipient": recipient_email}
+def send_verification_email(recipient_email: str, name: str, raw_token: str) -> None:
+    verify_url = f"{FRONTEND_URL}/verify?token={raw_token}"
+    body = _layout("Verify your email", f"""
+      <p style="color:#999;font-size:14px;margin:0 0 24px">Hi {_e(name)}, click the button below to verify your WorkfinderX account.</p>
+      <p style="margin:0 0 24px">{_button(verify_url, "Verify Email")}</p>
+      <p style="color:#555;font-size:11px;margin:0">Or copy this link: <span style="word-break:break-all;color:#888">{_e(verify_url)}</span></p>
+    """)
+    try:
+        send_email(recipient_email, "WorkfinderX: verify your email", body)
+        logger.info("Verification email sent to %s", recipient_email)
+    except Exception as e:
+        logger.error("Failed to send verification email to %s: %s", recipient_email, e)
+
+
+def send_reset_email(recipient_email: str, code: str) -> None:
+    body = _layout("Password reset", f"""
+      <p style="color:#999;font-size:14px;margin:0 0 24px">Use this code to reset your WorkfinderX password. It expires in 15 minutes.</p>
+      <div style="background:#1a1a1a;border-radius:12px;padding:24px;text-align:center;margin-bottom:24px">
+        <span style="font-size:32px;font-weight:800;letter-spacing:6px;color:white">{_e(code)}</span>
+      </div>
+      <p style="color:#555;font-size:11px;margin:0">If you didn't request this, ignore this email.</p>
+    """)
+    try:
+        send_email(recipient_email, "WorkfinderX: password reset code", body)
+        logger.info("Password reset email sent to %s", recipient_email)
+    except Exception as e:
+        logger.error("Failed to send reset email to %s: %s", recipient_email, e)
+
+
+def send_deadline_reminder(recipient_email: str, name: str, jobs: Iterable[Tuple[str, str]]) -> None:
+    jobs = list(jobs)
+    items = "".join(f"<li>{_e(title)} at {_e(company)}</li>" for title, company in jobs)
+    body = _layout("Application deadline tomorrow", f"""
+      <p style="color:#999;font-size:14px;margin:0 0 16px">Hi {_e(name)}, these applications are due tomorrow:</p>
+      <ul style="font-size:14px;color:#ccc;line-height:1.7;margin:0 0 24px">{items}</ul>
+      <p style="margin:0">{_button(f"{FRONTEND_URL}/board", "Open WorkfinderX")}</p>
+    """)
+    try:
+        send_email(recipient_email, f"WorkfinderX: {len(jobs)} application deadline(s) tomorrow", body)
+        logger.info("Deadline reminder sent to %s", recipient_email)
+    except Exception as e:
+        logger.error("Failed to send deadline reminder to %s: %s", recipient_email, e)
+
+
+# ── Match digest (one email per search) ──────────────────────────────────────
+
+def _score_color(score: int) -> str:
+    if score >= 75:
+        return "#34d399"
+    if score >= 50:
+        return "#fbbf24"
+    return "#f87171"
+
+
+def send_match_digest(recipient_email: str, name: str, search_label: str, matches: List[dict]) -> bool:
+    """Email one summary of every job that met the user's threshold.
+
+    Each match dict needs: title, company, url, score, reasoning, missing_skills.
+    Returns False when SMTP is not configured; raises on SMTP errors.
+    """
+    rows = []
+    for m in matches:
+        missing = ", ".join(str(s) for s in (m.get("missing_skills") or [])[:6])
+        missing_html = (
+            f'<p style="margin:6px 0 0;font-size:12px;color:#f87171;">Missing: {_e(missing)}</p>'
+            if missing else ""
+        )
+        rows.append(f"""
+      <div style="background:#1a1a1a;border-radius:12px;padding:16px 20px;margin-bottom:12px;
+                  border-left:3px solid {_score_color(m["score"])};">
+        <p style="margin:0;font-size:15px;font-weight:700;color:#ffffff;">
+          <span style="color:{_score_color(m["score"])};">{int(m["score"])}%</span>
+          &nbsp;{_e(m.get("title"))}
+        </p>
+        <p style="margin:2px 0 8px;font-size:13px;color:rgba(255,255,255,0.5);">{_e(m.get("company"))}</p>
+        <p style="margin:0;font-size:13px;color:#c9c9c9;line-height:1.6;">{_e(m.get("reasoning"))}</p>
+        {missing_html}
+        <p style="margin:12px 0 0;">{_button(m.get("url", ""), "View posting")}</p>
+      </div>""")
+
+    label = search_label.strip() or "your resume"
+    count = len(matches)
+    body = _layout(f"{count} new match{'es' if count != 1 else ''} for {_e(label)}", f"""
+      <p style="color:#999;font-size:14px;margin:0 0 20px">Hi {_e(name)}, these jobs scored at or above your match threshold.
+      Open a job in WorkfinderX to generate a tailored cover letter and resume suggestions.</p>
+      {"".join(rows)}
+      <p style="margin:20px 0 0">{_button(f"{FRONTEND_URL}/feed", "Open WorkfinderX")}</p>
+    """)
+    subject = f"WorkfinderX: {count} new match{'es' if count != 1 else ''} for {label}"
+    return send_email(recipient_email, subject[:150], body)

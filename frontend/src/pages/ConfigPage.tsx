@@ -245,7 +245,7 @@ export default function ConfigPage() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-white/40 mb-2">
-                  <span>Cover Letter PDF</span>
+                  <span>Match Summary Email</span>
                   <span className="text-white/80 font-medium">Enabled</span>
                 </div>
                 <div className="flex items-center justify-between text-xs text-white/40">
@@ -444,7 +444,7 @@ export default function ConfigPage() {
                   <div className="flex items-center justify-between bg-[#0a0a0a] border border-white/5 rounded-lg px-3 py-2.5">
                     <div>
                       <p className="text-xs font-semibold text-white">Auto Pipeline</p>
-                      <p className="text-[10px] text-white/30">Score → tailor → email automatically</p>
+                      <p className="text-[10px] text-white/30">Email a summary of matches after each run</p>
                     </div>
                     <button
                       type="button"

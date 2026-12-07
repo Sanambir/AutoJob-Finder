@@ -95,6 +95,37 @@ def get_current_user(
     return user
 
 
+def get_verified_user(current_user: User = Depends(get_current_user)) -> User:
+    """Like get_current_user, but also requires a verified email address.
+
+    Use on every endpoint that spends Gemini quota or sends email, so a
+    throwaway account cannot use the service before proving it owns an inbox.
+    """
+    if not current_user.is_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address first. You can resend the link from your profile.",
+        )
+    return current_user
+
+
+MIN_PASSWORD_LENGTH = 8
+
+
+def validate_new_password(password: str) -> None:
+    """Single password rule used by register, reset and change-password."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters",
+        )
+
+
+def revoke_sessions(user: User) -> None:
+    """Invalidate every JWT issued so far for this user (caller commits)."""
+    user.token_version = (user.token_version or 0) + 1
+
+
 def _hash_token(raw: str) -> str:
     """One-way SHA-256 hash — store the hash, send the raw token."""
     return hashlib.sha256(raw.encode()).hexdigest()
@@ -109,6 +140,7 @@ def generate_verification_token() -> tuple[str, str]:
 def create_user(db: Session, email: str, name: str, password: str) -> tuple["User", str]:
     """Create and persist a new user. Returns (user, raw_verification_token).
     Raises 409 if email already exists."""
+    validate_new_password(password)
     if db.query(User).filter(User.email == email).first():
         raise HTTPException(status_code=409, detail="Email already registered")
     raw_token, hashed_token = generate_verification_token()
