@@ -443,7 +443,7 @@ export default function ConfigPage() {
                   {/* Auto pipeline */}
                   <div className="flex items-center justify-between bg-[#0a0a0a] border border-white/5 rounded-lg px-3 py-2.5">
                     <div>
-                      <p className="text-xs font-semibold text-white">Auto Pipeline</p>
+                      <p className="text-xs font-semibold text-white">Email summary</p>
                       <p className="text-[10px] text-white/30">Email a summary of matches after each run</p>
                     </div>
                     <button
