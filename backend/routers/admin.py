@@ -307,29 +307,11 @@ def list_all_jobs(
     }
 
 
-async def _run_pipeline_for_job(job_id: str):
-    """Re-run the full score→tailor→email pipeline using data already stored in the job row."""
-    from database import SessionLocal
-    from routers.search import _pipeline_job
-    db = SessionLocal()
-    try:
-        job = db.query(Job).filter(Job.id == job_id).first()
-        if not job:
-            return
-        job_dict = {
-            "title": job.title or "",
-            "company": job.company or "",
-            "url": job.url or "",
-            "description": job.job_description or "",
-        }
-        resume         = job.resume or ""
-        recipient      = job.recipient_email or ""
-        applicant_name = job.applicant_name or "Applicant"
-        user_id        = job.user_id
-    finally:
-        db.close()
-
-    await _pipeline_job(job_id, resume, job_dict, recipient, applicant_name, user_id)
+async def _rescore_jobs(jobs_by_user: dict) -> None:
+    """Re-score jobs without emailing anyone (admin maintenance)."""
+    from services.pipeline_service import score_and_notify
+    for user_id, job_ids in jobs_by_user.items():
+        await score_and_notify(user_id, job_ids, notify=False)
 
 
 @router.post("/jobs/rescore-all")
@@ -339,21 +321,22 @@ async def admin_rescore_all(
     db: Session = Depends(get_db),
 ):
     """
-    Reset every completed/errored job to queued and re-run the full pipeline.
+    Re-score every completed or failed job. Scores only: no emails are sent,
+    so users are not re-notified about jobs they already received.
     Useful after fixing resume extraction or scoring logic.
     """
     target = ["scored", "below_threshold", "emailed", "error"]
     jobs = db.query(Job).filter(Job.status.in_(target)).all()
-    count = len(jobs)
+    jobs_by_user: dict = {}
     for job in jobs:
         job.status = "queued"
         job.error  = None
+        jobs_by_user.setdefault(job.user_id, []).append(job.id)
     db.commit()
 
-    for job in jobs:
-        background_tasks.add_task(_run_pipeline_for_job, job.id)
-
-    return {"queued": count}
+    if jobs_by_user:
+        background_tasks.add_task(_rescore_jobs, jobs_by_user)
+    return {"queued": len(jobs)}
 
 
 @router.post("/jobs/{job_id}/retry")
@@ -369,7 +352,7 @@ async def admin_retry_job(
     job.status = "queued"
     job.error  = None
     db.commit()
-    background_tasks.add_task(_run_pipeline_for_job, job.id)
+    background_tasks.add_task(_rescore_jobs, {job.user_id: [job.id]})
     return {"message": "Requeued"}
 
 

@@ -14,6 +14,17 @@ interface Props {
 
 const KANBAN_STAGES = ['discovered', 'applied', 'interview', 'offer', 'rejected'] as const
 
+// Give up polling after this long so a failed or stuck generation never polls forever.
+const GENERATION_TIMEOUT_MS = 90_000
+
+// Snapshot of the job taken just before asking the server to generate something.
+// Completion = the server's updated_at moved AND the field now holds new text.
+interface PendingGeneration {
+  startedAt: number
+  updatedAt: string
+  previous: string | null
+}
+
 function daysUntil(dateStr: string | null): number | null {
   if (!dateStr) return null
   const diff = new Date(dateStr).getTime() - new Date().setHours(0, 0, 0, 0)
@@ -24,8 +35,10 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
   const [notes, setNotes]               = useState('')
   const [savingNotes, setSavingNotes]   = useState(false)
   const [descOpen, setDescOpen]         = useState(false)
-  const [generating, setGenerating]     = useState(false)
-  const [generatingPrep, setGeneratingPrep] = useState(false)
+  const [coverPending, setCoverPending] = useState<PendingGeneration | null>(null)
+  const [prepPending, setPrepPending]   = useState<PendingGeneration | null>(null)
+  const generating     = coverPending !== null
+  const generatingPrep = prepPending !== null
   const [coverLetter, setCoverLetter]           = useState<string | null>(null)
   const [resumeSuggestions, setResumeSuggestions] = useState<string | null>(null)
   const [interviewPrep, setInterviewPrep]         = useState<string | null>(null)
@@ -48,8 +61,8 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
   useEffect(() => {
     setNotes(job?.notes ?? '')
     setDescOpen(false)
-    setGenerating(false)
-    setGeneratingPrep(false)
+    setCoverPending(null)
+    setPrepPending(null)
     setCoverLetter(job?.cover_letter ?? null)
     setResumeSuggestions(job?.resume_suggestions ?? null)
     setInterviewPrep(job?.interview_prep ?? null)
@@ -58,7 +71,7 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
     setSelectedResumeId(job?.resume_id ?? '')
   }, [job?.id])
 
-  // Poll for cover letter completion
+  // Poll the job while a generation is running
   const { data: freshJob } = useQuery({
     queryKey: ['job-detail', job?.id],
     queryFn:  () => apiFetch<Job>(`/jobs/${job!.id}`),
@@ -68,21 +81,50 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
 
   useEffect(() => {
     if (!freshJob) return
-    if (generating && freshJob.cover_letter) {
-      setCoverLetter(freshJob.cover_letter)
-      setResumeSuggestions(freshJob.resume_suggestions)
-      setGenerating(false)
-      qc.invalidateQueries({ queryKey: ['jobs'] })
-      qc.invalidateQueries({ queryKey: ['jobs-board'] })
-      qc.invalidateQueries({ queryKey: ['saved-full'] })
-      toast('Cover letter generated!')
+    if (coverPending && freshJob.updated_at !== coverPending.updatedAt) {
+      if (freshJob.cover_letter && freshJob.cover_letter !== coverPending.previous) {
+        setCoverLetter(freshJob.cover_letter)
+        setResumeSuggestions(freshJob.resume_suggestions)
+        setCoverPending(null)
+        qc.invalidateQueries({ queryKey: ['jobs'] })
+        qc.invalidateQueries({ queryKey: ['jobs-board'] })
+        qc.invalidateQueries({ queryKey: ['saved-full'] })
+        toast('Cover letter generated!')
+      } else if (freshJob.error) {
+        setCoverPending(null)
+        toast(freshJob.error, false)
+      }
     }
-    if (generatingPrep && freshJob.interview_prep) {
-      setInterviewPrep(freshJob.interview_prep)
-      setGeneratingPrep(false)
-      toast('Interview prep ready!')
+    if (prepPending && freshJob.updated_at !== prepPending.updatedAt) {
+      if (freshJob.interview_prep && freshJob.interview_prep !== prepPending.previous) {
+        setInterviewPrep(freshJob.interview_prep)
+        setPrepPending(null)
+        toast('Interview prep ready!')
+      } else if (freshJob.error) {
+        setPrepPending(null)
+        toast(freshJob.error, false)
+      }
     }
-  }, [freshJob?.cover_letter, freshJob?.interview_prep, generating, generatingPrep]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [freshJob]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Stop waiting after GENERATION_TIMEOUT_MS
+  useEffect(() => {
+    if (!coverPending) return
+    const t = setTimeout(() => {
+      setCoverPending(null)
+      toast('The cover letter is taking longer than expected. Reopen this job in a minute to check.', false)
+    }, Math.max(0, GENERATION_TIMEOUT_MS - (Date.now() - coverPending.startedAt)))
+    return () => clearTimeout(t)
+  }, [coverPending]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!prepPending) return
+    const t = setTimeout(() => {
+      setPrepPending(null)
+      toast('Interview prep is taking longer than expected. Reopen this job in a minute to check.', false)
+    }, Math.max(0, GENERATION_TIMEOUT_MS - (Date.now() - prepPending.startedAt)))
+    return () => clearTimeout(t)
+  }, [prepPending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   async function saveNotes() {
     if (!job) return
@@ -142,25 +184,28 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
   }
 
   async function generateCoverLetter() {
-    if (!job) return
-    setGenerating(true)
+    if (!job || generating) return
     try {
+      // Snapshot the server's current copy so we can tell when the new letter lands
+      const before = await apiFetch<Job>(`/jobs/${job.id}`)
       const body = selectedResumeId ? JSON.stringify({ resume_id: selectedResumeId }) : undefined
       await apiFetch(`/jobs/${job.id}/tailor`, { method: 'POST', body })
+      setCoverPending({ startedAt: Date.now(), updatedAt: before.updated_at, previous: before.cover_letter })
     } catch (e) {
       toast((e as Error).message, false)
-      setGenerating(false)
+      setCoverPending(null)
     }
   }
 
   async function generateInterviewPrep() {
-    if (!job) return
-    setGeneratingPrep(true)
+    if (!job || generatingPrep) return
     try {
+      const before = await apiFetch<Job>(`/jobs/${job.id}`)
       await apiFetch(`/jobs/${job.id}/interview-prep`, { method: 'POST' })
+      setPrepPending({ startedAt: Date.now(), updatedAt: before.updated_at, previous: before.interview_prep })
     } catch (e) {
       toast((e as Error).message, false)
-      setGeneratingPrep(false)
+      setPrepPending(null)
     }
   }
 

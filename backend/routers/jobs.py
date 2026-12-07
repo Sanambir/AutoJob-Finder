@@ -11,9 +11,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import func as sqla_func
 
 from database import get_db
-from models import Job
-from services.auth_service import get_current_user
-from models import User
+from models import Job, User
+from services.auth_service import get_current_user, get_verified_user
+# Re-exported for older imports; the implementations live in services.job_store.
+from services.job_store import create_job_record, update_job  # noqa: F401
 
 router = APIRouter()
 
@@ -235,9 +236,12 @@ def get_stats(current_user: User = Depends(get_current_user), db: Session = Depe
 async def retry_job(
     job_id: str,
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
+    """Re-score one failed job. If it now meets the threshold, it is emailed."""
+    from services.pipeline_service import score_and_notify
+
     job = db.query(Job).filter(Job.id == job_id, Job.user_id == current_user.id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
@@ -249,15 +253,7 @@ async def retry_job(
     job.updated_at = datetime.utcnow().isoformat() + "Z"
     db.commit()
 
-    # Re-run the pipeline in background
-    from routers.pipeline import _run_pipeline, PipelineRequest
-    req = PipelineRequest(
-        resume=job.resume, job_description=job.job_description,
-        job_url=job.url, recipient_email=job.recipient_email,
-        applicant_name=job.applicant_name, job_title=job.title,
-        company_name=job.company,
-    )
-    background_tasks.add_task(_run_pipeline, job_id, req, current_user.id)
+    background_tasks.add_task(score_and_notify, current_user.id, [job_id], notify=True, search_label="retried job")
     return {"status": "queued", "job_id": job_id, "message": "Job re-queued for processing"}
 
 
@@ -341,29 +337,26 @@ def update_notes(
 @router.post("/jobs/bulk-retry")
 async def bulk_retry(
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
-    """Re-queue all error jobs for the current user."""
+    """Re-score all error jobs for the current user; new matches go out in one email."""
+    from services.pipeline_service import score_and_notify
+
     error_jobs = db.query(Job).filter(Job.user_id == current_user.id, Job.status == "error").all()
-    count = 0
+    now = datetime.utcnow().isoformat() + "Z"
     for job in error_jobs:
         job.status = "queued"
         job.error = None
-        job.updated_at = datetime.utcnow().isoformat() + "Z"
-        count += 1
-
-        from routers.pipeline import _run_pipeline, PipelineRequest
-        req = PipelineRequest(
-            resume=job.resume, job_description=job.job_description,
-            job_url=job.url, recipient_email=job.recipient_email,
-            applicant_name=job.applicant_name, job_title=job.title,
-            company_name=job.company,
-        )
-        background_tasks.add_task(_run_pipeline, job.id, req, current_user.id)
-
+        job.updated_at = now
     db.commit()
-    return {"retried": count}
+
+    job_ids = [j.id for j in error_jobs]
+    if job_ids:
+        background_tasks.add_task(
+            score_and_notify, current_user.id, job_ids, notify=True, search_label="retried jobs"
+        )
+    return {"retried": len(job_ids)}
 
 
 @router.post("/jobs/bulk-delete-below-threshold")
@@ -378,26 +371,6 @@ def bulk_delete_below_threshold(
         db.delete(job)
     db.commit()
     return {"deleted": count}
-
-
-# ── Internal helper used by pipeline/search (no HTTP) ────────────────────────
-
-def update_job(job_id: str, db: Session = None, **kwargs):
-    """Update job fields. If db is None, opens a fresh session (for background tasks)."""
-    from database import SessionLocal
-    own_session = db is None
-    if own_session:
-        db = SessionLocal()
-    try:
-        job = db.query(Job).filter(Job.id == job_id).first()
-        if job:
-            for k, v in kwargs.items():
-                setattr(job, k, v)
-            job.updated_at = datetime.utcnow().isoformat() + "Z"
-            db.commit()
-    finally:
-        if own_session:
-            db.close()
 
 
 # ── Cover letter / tailoring on-demand ───────────────────────────────────────
@@ -419,13 +392,16 @@ async def _tailor_job_background(job_id: str, user_id: str, resume_id: Optional[
         from models import Resume as ResumeModel
         db = SessionLocal()
         try:
-            job = db.query(Job).filter(Job.id == job_id).first()
+            job = db.query(Job).filter(Job.id == job_id, Job.user_id == user_id).first()
             if not job:
                 return None
             resume_text = job.resume or ""
             used_resume_id = job.resume_id
             if resume_id:
-                r = db.query(ResumeModel).filter(ResumeModel.id == resume_id).first()
+                # Only the job owner's own resumes may be used.
+                r = db.query(ResumeModel).filter(
+                    ResumeModel.id == resume_id, ResumeModel.user_id == user_id
+                ).first()
                 if r:
                     resume_text = r.resume_text
                     used_resume_id = resume_id
@@ -481,15 +457,21 @@ async def generate_cover_letter(
     job_id: str,
     background_tasks: BackgroundTasks,
     body: TailorRequest = TailorRequest(),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
     """Generate (or regenerate) resume suggestions and a cover letter for any job.
     Pass resume_id in the body to tailor using a specific saved resume (A/B testing).
     """
+    from models import Resume as ResumeModel
+
     job = db.query(Job).filter(Job.id == job_id, Job.user_id == current_user.id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    if body.resume_id and not db.query(ResumeModel).filter(
+        ResumeModel.id == body.resume_id, ResumeModel.user_id == current_user.id
+    ).first():
+        raise HTTPException(status_code=404, detail="Resume not found")
     if not job.resume and not body.resume_id:
         raise HTTPException(status_code=400, detail="No resume attached — run a search with an active resume first.")
     if not job.job_description:
@@ -544,13 +526,16 @@ async def _interview_prep_background(job_id: str, user_id: str):
         _log.info("Interview prep generated for job %s", job_id)
     except Exception as e:
         _log.warning("Interview prep failed for job %s: %s", job_id, e)
+        await asyncio.to_thread(
+            update_job, job_id, error=f"Interview prep generation failed: {str(e)[:120]}"
+        )
 
 
 @router.post("/jobs/{job_id}/interview-prep")
 async def generate_interview_prep_endpoint(
     job_id: str,
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
     """Generate (or regenerate) an interview prep guide for any job."""
@@ -600,7 +585,7 @@ class BulkStageUpdate(BaseModel):
 async def bulk_tailor(
     body: BulkJobIds,
     background_tasks: BackgroundTasks,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
     """Queue cover-letter + resume-suggestions generation for multiple jobs."""
@@ -631,24 +616,3 @@ def bulk_stage(
             updated += 1
     db.commit()
     return {"updated": updated}
-
-
-def create_job_record(user_id: str, job_data: dict, db: Session = None) -> str:
-    """Create a job row in the DB. Returns the new job_id."""
-    from database import SessionLocal
-    own_session = db is None
-    if own_session:
-        db = SessionLocal()
-    try:
-        now = datetime.utcnow().isoformat() + "Z"
-        job = Job(
-            id=str(uuid.uuid4()), user_id=user_id,
-            created_at=now, updated_at=now,
-            **{k: v for k, v in job_data.items() if hasattr(Job, k)}
-        )
-        db.add(job)
-        db.commit()
-        return job.id
-    finally:
-        if own_session:
-            db.close()
