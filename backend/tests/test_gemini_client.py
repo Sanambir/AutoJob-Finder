@@ -4,14 +4,27 @@ import time
 from types import SimpleNamespace
 
 import pytest
-from google.genai import errors
 
 from services import gemini_client as gc
 
 
-def quota_error(daily: bool, retry_s: int = 23) -> errors.ClientError:
+class APIError(Exception):
+    """Stand-in for the SDK's APIError.
+
+    The SDK's constructor differs between versions (production pins 1.2.0,
+    which wants an HTTP response object), but every version exposes `.code`
+    and formats str() as "<code> <STATUS>. <error body>", which is all
+    gemini_client reads.
+    """
+
+    def __init__(self, code, body):
+        self.code = code
+        super().__init__(f"{code} {body['error']['status']}. {body['error']}")
+
+
+def quota_error(daily: bool, retry_s: int = 23) -> APIError:
     quota = "GenerateRequestsPerDayPerProjectPerModel-FreeTier" if daily else "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
-    return errors.ClientError(429, {"error": {
+    return APIError(429, {"error": {
         "code": 429, "status": "RESOURCE_EXHAUSTED",
         "message": f"You exceeded your current quota. Please retry in {retry_s}.4s.",
         "details": [
@@ -21,8 +34,8 @@ def quota_error(daily: bool, retry_s: int = 23) -> errors.ClientError:
     }})
 
 
-def overloaded() -> errors.ServerError:
-    return errors.ServerError(503, {"error": {"code": 503, "status": "UNAVAILABLE", "message": "The model is overloaded."}})
+def overloaded() -> APIError:
+    return APIError(503, {"error": {"code": 503, "status": "UNAVAILABLE", "message": "The model is overloaded."}})
 
 
 class FakeClient:
@@ -106,9 +119,9 @@ def test_overloaded_model_is_retried_once_then_skipped():
 
 
 def test_other_errors_are_raised_immediately():
-    bad = errors.ClientError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "bad prompt"}})
+    bad = APIError(400, {"error": {"code": 400, "status": "INVALID_ARGUMENT", "message": "bad prompt"}})
     client = FakeClient({"a": [bad]})
-    with pytest.raises(errors.ClientError):
+    with pytest.raises(APIError):
         run(gc.generate(client, ["a", "b"], contents="x"))
     assert client.calls == ["a"]
 
