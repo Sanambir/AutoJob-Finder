@@ -2,7 +2,8 @@ export interface Release {
   version: string
   date: string
   label?: 'latest' | 'beta' | 'major'
-  /** One sentence shown in the in-app "What's new" bar. Only read on the newest release. */
+  /** One sentence for the in-app "What's new" bar. Releases without one (small
+   *  fix-ups) are listed on /changelog but don't bring the bar back. */
   summary?: string
   sections: {
     type: 'notice' | 'new' | 'improved' | 'fixed' | 'removed'
@@ -12,9 +13,25 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.1.0',
+    version: '3.1.1',
     date: 'December 2026',
     label: 'latest',
+    sections: [
+      {
+        type: 'fixed',
+        items: [
+          'Cover letters, resume suggestions and interview prep now read your whole resume. Before, they only saw the first part, usually your contact details and summary, and missed your work history.',
+          'Adzuna searches often ran out of time and returned no Adzuna jobs. That is fixed.',
+          'Downloading a cover letter as a PDF failed when the text contained characters like "<" or "&".',
+          'Saved jobs now show their deadline and interview prep, like the main feed does.',
+          'LinkedIn results now respect the "posted within" setting.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '3.1.0',
+    date: 'December 2026',
     summary: 'Searches now send one summary email, and cover letters are made only when you ask for one.',
     sections: [
       {
@@ -243,10 +260,11 @@ export const RELEASES: Release[] = [
   },
 ]
 
-export const LATEST_RELEASE = RELEASES[0]
+/** Newest release that has a summary: the one the "What's new" bar announces. */
+export const LATEST_RELEASE = RELEASES.find(r => r.summary) ?? RELEASES[0]
 
-// Remembers, per browser, which release the user has already seen, so the
-// "What's new" bar in Layout shows once per release.
+// Remembers, per browser, which announced release the user has already seen,
+// so the "What's new" bar in Layout shows once per announced release.
 const SEEN_RELEASE_KEY = 'wfx_seen_release'
 
 export function hasSeenLatestRelease(): boolean {

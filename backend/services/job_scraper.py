@@ -95,6 +95,7 @@ def scrape_jobs(
                     site_name=["linkedin"],
                     search_term=keywords,
                     results_wanted=min(results_per_site, 10),
+                    hours_old=hours_old,
                     verbose=0,
                     linkedin_fetch_description=True,
                 )

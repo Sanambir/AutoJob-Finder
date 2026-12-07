@@ -10,6 +10,8 @@ Caching strategy:
   - Results cached for 6 hours by (keywords, location, country) key.
   - Always fetches 50 results (API max) regardless of results_wanted so the
     cache serves multiple users with similar queries from one API call.
+  - Tracking links are resolved to real posting URLs only for the jobs a
+    search returns, in parallel (see _with_real_urls).
   - Daily call counter hard-caps at 240/day (leaves 10 buffer on the 250 free
     tier). Once the cap is hit the scraper returns [] gracefully.
 """
@@ -17,6 +19,7 @@ import logging
 import os
 import time
 import datetime
+from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Dict, List, Optional, Tuple
 
 import httpx
@@ -133,22 +136,65 @@ def _detect_platform(url: str) -> str:
     return "job board"
 
 
-def _resolve_url(redirect_url: str) -> tuple[str, str]:
+_RESOLVE_WORKERS = 10           # parallel HEAD requests
+_RESOLVE_TIMEOUT = 5            # seconds per link
+_RESOLVE_BUDGET = 20            # seconds for the whole batch
+_MAX_RESOLVED = 5000
+
+# Adzuna redirect URL -> (real posting URL, platform). Survives cache refreshes,
+# so a job seen in an earlier search is never resolved twice.
+_resolved: Dict[str, Tuple[str, str]] = {}
+
+
+def _resolve_url(client: httpx.Client, redirect_url: str) -> Tuple[str, str]:
     """
     Follow Adzuna's tracking redirect to get the real job posting URL.
-    Returns (resolved_url, platform_name).
-    Uses a HEAD request (no body download) so it's fast.
-    Falls back to the Adzuna redirect URL if resolution fails.
+    Returns (resolved_url, platform_name), or the redirect itself on failure.
     """
-    if not redirect_url:
-        return redirect_url, "job board"
     try:
-        with httpx.Client(follow_redirects=True, timeout=5) as client:
-            resp = client.head(redirect_url)
-            final_url = str(resp.url)
-            return final_url, _detect_platform(final_url)
+        resp = client.head(redirect_url)
+        final_url = str(resp.url)
+        return final_url, _detect_platform(final_url)
     except Exception:
         return redirect_url, "job board"
+
+
+def _with_real_urls(jobs: List[dict]) -> List[dict]:
+    """
+    Return copies of `jobs` with Adzuna redirect URLs replaced by the real
+    posting URL. Only the jobs actually returned are resolved, in parallel and
+    within _RESOLVE_BUDGET seconds; anything slower keeps the redirect URL,
+    which still works when clicked.
+    """
+    out = [dict(j) for j in jobs]
+    pending = [j for j in out if j["url"] and j["url"] not in _resolved]
+
+    if pending:
+        if len(_resolved) > _MAX_RESOLVED:
+            _resolved.clear()
+        client = httpx.Client(follow_redirects=True, timeout=_RESOLVE_TIMEOUT)
+        pool = ThreadPoolExecutor(max_workers=_RESOLVE_WORKERS)
+        try:
+            futures = {pool.submit(_resolve_url, client, j["url"]): j["url"] for j in pending}
+            done, not_done = wait(futures, timeout=_RESOLVE_BUDGET)
+            for fut in done:
+                redirect = futures[fut]
+                real_url, platform = fut.result()
+                if real_url != redirect:   # remember successes only; retry failures next time
+                    _resolved[redirect] = (real_url, platform)
+            if not_done:
+                logger.info("[adzuna] %d links not resolved in time, keeping redirects", len(not_done))
+        finally:
+            # Don't wait for stragglers; closing the client makes them fail fast
+            # (handled in _resolve_url) and their results are ignored.
+            pool.shutdown(wait=False, cancel_futures=True)
+            client.close()
+
+    for job in out:
+        hit = _resolved.get(job["url"])
+        if hit:
+            job["url"], job["platform"] = hit
+    return out
 
 
 def _fetch_from_api(
@@ -207,17 +253,13 @@ def _fetch_from_api(
         salary_max = item.get("salary_max") or ""
         redirect   = item.get("redirect_url") or ""
 
-        # Resolve the Adzuna tracking redirect to the actual job posting URL
-        # so users land directly on the real job page (Indeed, Glassdoor, etc.)
-        real_url, platform = _resolve_url(redirect)
-
         jobs.append({
             "title":       (item.get("title") or "").strip(),
             "company":     (company.get("display_name") or "").strip() if isinstance(company, dict) else "",
             "location":    (loc.get("display_name") or location).strip() if isinstance(loc, dict) else location,
-            "url":         real_url,
+            "url":         redirect,   # resolved later, only for jobs we return
             "description": (item.get("description") or "No description available").strip(),
-            "platform":    platform,
+            "platform":    "job board",
             "date_posted": item.get("created", ""),
             "salary_min":  str(salary_min) if salary_min else "",
             "salary_max":  str(salary_max) if salary_max else "",
@@ -245,7 +287,7 @@ def scrape_adzuna(
     # 1. Try cache first
     cached = _get_cached(key)
     if cached is not None:
-        return cached[:results_wanted]
+        return _with_real_urls(cached[:results_wanted])
 
     # 2. Check daily cap before making an API call
     if _calls_today() >= _MAX_DAILY_CALLS:
@@ -263,4 +305,4 @@ def scrape_adzuna(
     if _calls_today() >= 200:
         logger.warning("[adzuna] Approaching daily limit: %d/250 calls used", _calls_today())
 
-    return results[:results_wanted]
+    return _with_real_urls(results[:results_wanted])

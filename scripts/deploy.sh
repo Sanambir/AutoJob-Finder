@@ -12,7 +12,8 @@
 #   ssh wfx-server /opt/sanambir-stack/workfinderx/src/scripts/deploy.sh <commit> # deploy / roll back to a commit
 #
 # Steps: refuse on local edits -> back up the DB -> update the code ->
-# rebuild and restart -> wait for health -> prune old images.
+# build -> run backend tests in the new image -> restart -> wait for health ->
+# prune old images. SKIP_TESTS=1 skips the tests (emergencies only).
 #
 # Never add `docker compose down -v` here: -v deletes the database volume.
 #
@@ -84,16 +85,37 @@ src.backup(dst); dst.close(); src.close()"
   fi
   echo "  now at $(git -C "$src_dir" log --oneline -1)"
 
-  # 4. Rebuild and restart.
-  step "Building and restarting"
+  # 4. Build, test, then restart.
   local build_log
   build_log=$(mktemp)
-  if ! docker compose up -d --build >"$build_log" 2>&1; then
+  step "Building images"
+  if ! docker compose build >"$build_log" 2>&1; then
     tail -40 "$build_log"
     rm -f "$build_log"
     die "build failed; the old containers are still running. Code is now at $(git -C "$src_dir" rev-parse --short HEAD), was $previous."
   fi
-  grep -E '^ *(Container|backend|frontend) ' "$build_log" || true
+
+  # Run the backend tests inside the image we just built, before touching the
+  # running containers. Set SKIP_TESTS=1 to bypass in an emergency.
+  if [[ "${SKIP_TESTS:-0}" != "1" ]]; then
+    step "Running backend tests in the new image"
+    if ! docker run --rm -e PYTHONDONTWRITEBYTECODE=1 --entrypoint sh workfinderx-backend:latest -c \
+        "pip install -q --no-cache-dir --disable-pip-version-check pytest >/dev/null 2>&1 && python -m pytest -q -p no:warnings -p no:cacheprovider" \
+        >"$build_log" 2>&1; then
+      tail -40 "$build_log"
+      rm -f "$build_log"
+      die "tests failed; the old containers are still running. Fix and redeploy, or go back with: $script_dir/deploy.sh $previous"
+    fi
+    tail -1 "$build_log"
+  fi
+
+  step "Restarting containers"
+  if ! docker compose up -d >"$build_log" 2>&1; then
+    tail -40 "$build_log"
+    rm -f "$build_log"
+    die "docker compose up failed. Roll back with: $script_dir/deploy.sh $previous"
+  fi
+  grep -E '^ *Container ' "$build_log" || true
   rm -f "$build_log"
 
   # 5. Wait for the backend health check, then make sure nginx can reach it.
