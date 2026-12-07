@@ -8,7 +8,7 @@ from limiter import limiter
 from config import FRONTEND_URL
 from database import init_db, migrate_new_columns
 from services.scheduler import scheduler, load_all_schedules
-from routers import score, tailor, email_router, jobs, pipeline, config_router, search
+from routers import jobs, config_router, search
 from routers import auth, saved_jobs, schedule as schedule_router
 from routers import user_router, activity as activity_router
 from routers import admin as admin_router
@@ -30,7 +30,11 @@ async def lifespan(app: FastAPI):
 
 
 def _bootstrap_admin():
-    """Ensure ADMIN_EMAIL user has is_admin=True on every startup."""
+    """Give the ADMIN_EMAIL account admin rights on startup, once it is verified.
+
+    Requiring verification matters: anyone can register any address, so an
+    unverified account with ADMIN_EMAIL could belong to someone else.
+    """
     from config import ADMIN_EMAIL
     if not ADMIN_EMAIL:
         return
@@ -39,6 +43,12 @@ def _bootstrap_admin():
     db = SessionLocal()
     try:
         user = db.query(User).filter(User.email == ADMIN_EMAIL).first()
+        if user and not user.is_verified:
+            import logging
+            logging.getLogger(__name__).warning(
+                "ADMIN_EMAIL account %s is not verified; admin rights not granted.", ADMIN_EMAIL
+            )
+            return
         if user and not user.is_admin:
             user.is_admin = True
             db.commit()
@@ -112,11 +122,7 @@ async def add_security_headers(request: Request, call_next) -> Response:
 
 # ── Routers ───────────────────────────────────────────────────────────────────
 app.include_router(auth.router,              prefix="/api", tags=["Auth"])
-app.include_router(score.router,             prefix="/api", tags=["Scoring"])
-app.include_router(tailor.router,            prefix="/api", tags=["Tailoring"])
-app.include_router(email_router.router,      prefix="/api", tags=["Email"])
 app.include_router(jobs.router,              prefix="/api", tags=["Jobs"])
-app.include_router(pipeline.router,          prefix="/api", tags=["Manual Pipeline"])
 app.include_router(search.router,            prefix="/api", tags=["Job Search"])
 app.include_router(config_router.router,     prefix="/api", tags=["Config"])
 app.include_router(saved_jobs.router,        prefix="/api", tags=["Saved Jobs"])

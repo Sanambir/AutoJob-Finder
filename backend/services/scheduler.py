@@ -1,6 +1,6 @@
 """
 APScheduler-based daily auto-search scheduler.
-Each user can have one enabled schedule that runs at a configured HH:MM time.
+Each user can have one enabled schedule that runs at a configured HH:MM time (UTC).
 """
 import logging
 import datetime
@@ -12,11 +12,11 @@ scheduler = BackgroundScheduler(timezone="UTC")
 
 
 def _run_user_search(user_id: str):
-    """Execute the search pipeline for a scheduled user."""
+    """Execute the search pipeline for a scheduled user (runs in a scheduler thread)."""
     import asyncio
     from database import SessionLocal
     from models import UserSchedule, User
-    from routers.search import SearchRequest, _run_search_pipeline
+    from services.pipeline_service import SearchParams, run_search
 
     db = SessionLocal()
     try:
@@ -26,51 +26,62 @@ def _run_user_search(user_id: str):
         user = db.query(User).filter(User.id == user_id).first()
         if not user:
             return
+        if not user.is_verified:
+            logger.info("Skipping scheduled search for unverified user %s", user_id)
+            return
 
-        request = SearchRequest(
-            resume=user.resume_text or "",
-            recipient_email=user.email,
-            applicant_name=user.name,
-            keywords=sched.keywords,
-            location=sched.location,
+        params = SearchParams(
+            keywords=sched.keywords or "",
+            location=sched.location or "Remote",
             platforms=sched.platforms or ["linkedin", "adzuna"],
-            results_per_site=sched.results_per_site,
-            hours_old=sched.hours_old,
-            auto_pipeline=sched.auto_pipeline,
-            country_indeed=sched.country_indeed or "usa",
-            user_id=user_id,
+            results_per_site=sched.results_per_site or 10,
+            hours_old=sched.hours_old or 72,
+            country=sched.country_indeed or "usa",
+            notify=bool(sched.auto_pipeline),
         )
 
-        # Update last_run
         sched.last_run = datetime.datetime.utcnow().isoformat()
         db.commit()
-
-        logger.info("Running scheduled search for user %s", user_id)
-        # asyncio.run() creates a fresh, isolated event loop for this background
-        # thread. _bypass_sem=True tells the pipeline to create local semaphores
-        # rather than sharing the global ones bound to FastAPI's main event loop,
-        # which would raise RuntimeError across event loops in Python 3.11+.
-        asyncio.run(_run_search_pipeline(request, _bypass_sem=True))
     except Exception as e:
-        logger.error("Scheduled search failed for user %s: %s", user_id, e)
+        logger.error("Could not prepare scheduled search for user %s: %s", user_id, e)
+        return
     finally:
         db.close()
+
+    logger.info("Running scheduled search for user %s", user_id)
+    try:
+        # A fresh event loop for this thread. pipeline_service keeps one Gemini
+        # semaphore per loop, so this does not clash with uvicorn's loop.
+        asyncio.run(run_search(user_id, params))
+    except Exception as e:
+        logger.error("Scheduled search failed for user %s: %s", user_id, e)
 
 
 def _job_id(user_id: str) -> str:
     return f"search_{user_id}"
 
 
+def _parse_run_time(run_time: str) -> tuple[int, int]:
+    hour_s, minute_s = run_time.split(":")
+    hour, minute = int(hour_s), int(minute_s)
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        raise ValueError(f"run_time out of range: {run_time!r}")
+    return hour, minute
+
+
 def upsert_schedule(user_id: str, run_time: str, enabled: bool):
-    """Add or update a cron job for this user. run_time is 'HH:MM' UTC."""
+    """Add or update a cron job for this user. run_time is 'HH:MM' UTC.
+
+    Raises ValueError for an unparsable run_time.
+    """
     job_id = _job_id(user_id)
     if scheduler.get_job(job_id):
         scheduler.remove_job(job_id)
     if enabled:
-        hour, minute = run_time.split(":")
+        hour, minute = _parse_run_time(run_time)
         scheduler.add_job(
             _run_user_search,
-            CronTrigger(hour=int(hour), minute=int(minute)),
+            CronTrigger(hour=hour, minute=minute),
             id=job_id,
             args=[user_id],
             replace_existing=True,
@@ -86,15 +97,25 @@ def remove_schedule(user_id: str):
 
 
 def load_all_schedules():
-    """Load all enabled schedules from DB on startup."""
+    """Load all enabled schedules from DB on startup.
+
+    A bad row is logged and skipped. It must never stop the app from starting.
+    """
     from database import SessionLocal
     from models import UserSchedule
     db = SessionLocal()
+    loaded = 0
     try:
         schedules = db.query(UserSchedule).filter(UserSchedule.enabled == True).all()
         for s in schedules:
-            upsert_schedule(s.user_id, s.run_time, True)
-        logger.info("Loaded %d user schedule(s) from DB", len(schedules))
+            try:
+                upsert_schedule(s.user_id, s.run_time, True)
+                loaded += 1
+            except Exception as e:
+                logger.error(
+                    "Skipping invalid schedule for user %s (run_time=%r): %s", s.user_id, s.run_time, e
+                )
+        logger.info("Loaded %d of %d user schedule(s) from DB", loaded, len(schedules))
     finally:
         db.close()
 
@@ -178,61 +199,26 @@ def _check_job_expiry():
 
 def _send_deadline_reminders():
     """Email users about jobs whose deadline is tomorrow. Runs daily at 08:00 UTC."""
-    import smtplib, ssl, os
-    from email.mime.text import MIMEText
     from database import SessionLocal
     from models import Job as JobModel, User as UserModel
-    from config import SMTP_HOST, SMTP_PORT, SMTP_EMAIL, SMTP_PASSWORD
+    from services.email_service import send_deadline_reminder
 
     tomorrow = (datetime.datetime.utcnow() + datetime.timedelta(days=1)).strftime("%Y-%m-%d")
-    from_email = os.getenv("SMTP_FROM_EMAIL", SMTP_EMAIL)
 
     db = SessionLocal()
     try:
-        jobs = (
-            db.query(JobModel)
-            .filter(JobModel.deadline == tomorrow)
-            .all()
-        )
-        # Group by user
+        jobs = db.query(JobModel).filter(JobModel.deadline == tomorrow).all()
         user_jobs: dict = {}
         for job in jobs:
             user_jobs.setdefault(job.user_id, []).append(job)
 
         for user_id, user_job_list in user_jobs.items():
             user = db.query(UserModel).filter(UserModel.id == user_id).first()
-            if not user:
+            if not user or not user.is_verified:
                 continue
-            job_lines = "\n".join(
-                f"  • {j.title} at {j.company}" for j in user_job_list
+            send_deadline_reminder(
+                user.email, user.name, [(j.title, j.company) for j in user_job_list]
             )
-            html = f"""
-            <div style="font-family:Inter,sans-serif;background:#0a0a0a;color:#e5e2e1;padding:40px;border-radius:12px;max-width:480px;margin:0 auto">
-              <h2 style="margin:0 0 16px;font-size:20px;color:white">Application Deadline Tomorrow</h2>
-              <p style="color:#999;font-size:14px;margin:0 0 16px">Hi {user.name}, the following applications are due <strong style="color:white">tomorrow</strong>:</p>
-              <div style="background:#1a1a1a;border:1px solid rgba(255,255,255,0.1);border-radius:10px;padding:16px;margin-bottom:24px;font-size:14px;color:#ccc;white-space:pre-line">{job_lines}</div>
-              <p style="color:#555;font-size:12px;margin:0">Log in to WorkfinderX to manage your applications.</p>
-            </div>
-            """
-            msg = MIMEText(html, "html")
-            msg["Subject"] = f"WorkfinderX — {len(user_job_list)} application deadline(s) tomorrow"
-            msg["From"]    = f"WorkfinderX <{from_email}>"
-            msg["To"]      = user.email
-            try:
-                timeout = 10
-                if int(SMTP_PORT) == 465:
-                    ctx = ssl.create_default_context()
-                    with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=timeout) as s:
-                        s.login(SMTP_EMAIL, SMTP_PASSWORD)
-                        s.sendmail(from_email, user.email, msg.as_string())
-                else:
-                    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=timeout) as s:
-                        s.ehlo(); s.starttls()
-                        s.login(SMTP_EMAIL, SMTP_PASSWORD)
-                        s.sendmail(from_email, user.email, msg.as_string())
-                logger.info("Deadline reminder sent to %s", user.email)
-            except Exception as e:
-                logger.error("Failed to send deadline reminder to %s: %s", user.email, e)
     except Exception as e:
         logger.error("Deadline reminders failed: %s", e)
     finally:

@@ -1,13 +1,14 @@
 """
 Schedule router: GET/PUT/DELETE /api/schedule
 """
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models import User, UserSchedule
+from routers.search import clean_platforms
 from services.auth_service import get_current_user
 from services.scheduler import upsert_schedule, remove_schedule
 
@@ -15,15 +16,22 @@ router = APIRouter(prefix="/schedule", tags=["Schedule"])
 
 
 class ScheduleRequest(BaseModel):
-    keywords: str = ""
-    location: str = "Remote"
+    keywords: str = Field("", max_length=200)
+    location: str = Field("Remote", max_length=100)
     platforms: List[str] = ["linkedin", "adzuna"]
-    results_per_site: int = 10
-    hours_old: int = 72
+    results_per_site: int = Field(10, ge=1, le=50)
+    hours_old: int = Field(72, ge=1, le=720)
     auto_pipeline: bool = True
-    country_indeed: str = "usa"
-    run_time: str = "09:00"   # HH:MM UTC
+    country_indeed: str = Field("usa", max_length=40)
+    # HH:MM, 24-hour, UTC. Validated strictly: an unparsable value used to be
+    # saved and then crash application startup when schedules were loaded.
+    run_time: str = Field("09:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     enabled: bool = True
+
+    @field_validator("platforms")
+    @classmethod
+    def check_platforms(cls, v: List[str]) -> List[str]:
+        return clean_platforms(v)
 
 
 class ScheduleResponse(BaseModel):
@@ -53,6 +61,12 @@ def set_schedule(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
+    if payload.enabled and not current_user.is_verified:
+        raise HTTPException(
+            status_code=403,
+            detail="Please verify your email address before enabling scheduled searches.",
+        )
+
     s = db.query(UserSchedule).filter(UserSchedule.user_id == current_user.id).first()
     if not s:
         s = UserSchedule(user_id=current_user.id)

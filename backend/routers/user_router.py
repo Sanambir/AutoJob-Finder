@@ -9,14 +9,16 @@ User profile router:
 """
 import uuid
 import io
-from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, HTTPException, Form
+from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, HTTPException, Form, Response
 from pydantic import BaseModel, EmailStr
 from typing import Optional, List
 from sqlalchemy.orm import Session
 
 from database import get_db
 from models import User, Resume
-from services.auth_service import get_current_user, verify_password, hash_password
+from services.auth_service import (
+    get_current_user, hash_password, revoke_sessions, validate_new_password, verify_password,
+)
 
 router = APIRouter(prefix="/user", tags=["User Profile"])
 
@@ -187,18 +189,25 @@ def update_profile(
 @router.patch("/password")
 def change_password(
     body: ChangePasswordBody,
+    response: Response,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Change password after verifying the current one."""
+    """Change password after verifying the current one.
+
+    Every other session is logged out; this browser gets a fresh cookie.
+    """
+    from routers.auth import set_auth_cookie
+
     if not verify_password(body.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    if len(body.new_password) < 6:
-        raise HTTPException(status_code=400, detail="New password must be at least 6 characters")
+    validate_new_password(body.new_password)
     if body.current_password == body.new_password:
         raise HTTPException(status_code=400, detail="New password must differ from current password")
     current_user.hashed_password = hash_password(body.new_password)
+    revoke_sessions(current_user)
     db.commit()
+    set_auth_cookie(response, current_user)
     return {"message": "Password updated successfully"}
 
 
