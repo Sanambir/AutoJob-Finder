@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr
+from typing import Optional
 from sqlalchemy.orm import Session
 
 from config import ACCESS_TOKEN_EXPIRE_MINUTES, COOKIE_SECURE
@@ -75,6 +76,7 @@ class UserResponse(BaseModel):
     is_admin: bool
     tier: str = "free"
     daily_searches_used: int = 0
+    target_title: Optional[str] = None
 
 
 @router.post("/register", response_model=TokenResponse, status_code=201)
@@ -138,6 +140,7 @@ def me(current_user: User = Depends(get_current_user)):
         is_admin=bool(current_user.is_admin),
         tier=current_user.tier or "free",
         daily_searches_used=current_user.daily_searches_used or 0,
+        target_title=current_user.target_title,
     )
 
 

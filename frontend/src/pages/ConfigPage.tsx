@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../api/client'
 import { useToast } from '../components/Toast'
+import { useAuthStore } from '../store/auth'
 import type { AppConfig, Resume, Schedule } from '../types'
 
 const PRESETS = [60, 70, 75, 80, 85, 90]
@@ -36,6 +37,7 @@ export default function ConfigPage() {
   const [schedEnabled, setSchedEnabled]         = useState(false)
   const [schedTime, setSchedTime]               = useState('09:00')
   const [schedKeywords, setSchedKeywords]       = useState('')
+  const savedTitle = useAuthStore(s => s.user?.target_title?.trim() ?? '')
   const [schedLocation, setSchedLocation]       = useState('Remote')
   const [schedPlatforms, setSchedPlatforms]     = useState<string[]>(['linkedin', 'adzuna'])
   const [schedCountry, setSchedCountry]         = useState('usa')
@@ -334,9 +336,12 @@ export default function ConfigPage() {
                       type="text"
                       value={schedKeywords}
                       onChange={e => setSchedKeywords(e.target.value)}
-                      placeholder="e.g. Senior React Developer…"
+                      placeholder={savedTitle ? `Empty = your target title, "${savedTitle}"` : 'e.g. Senior React Developer…'}
                       className="w-full bg-[#0a0a0a] border border-white/5 rounded-lg px-3 py-2 text-white text-sm placeholder:text-white/20 focus:outline-none focus:border-white/20"
                     />
+                    {!savedTitle && (
+                      <p className="text-[10px] text-white/30 mt-1">Required unless you save a target job title in your Profile.</p>
+                    )}
                   </div>
 
                   {/* Location + Job Region */}

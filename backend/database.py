@@ -79,6 +79,7 @@ def migrate_new_columns():
         ("daily_searches_used",   "INTEGER DEFAULT 0 NOT NULL"),
         ("last_search_date",      "TEXT"),
         ("reset_attempts",        "INTEGER DEFAULT 0 NOT NULL"),
+        ("target_title",          "TEXT"),
     ]:
         if col_name not in existing_users:
             cur.execute(f"ALTER TABLE users ADD COLUMN {col_name} {col_type}")

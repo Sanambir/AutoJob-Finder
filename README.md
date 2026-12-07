@@ -6,7 +6,7 @@ Live at https://workfinderx.sanambir.com
 
 ## How it works
 
-1. Upload your resume (PDF, DOCX or TXT) and run a search with keywords and a location.
+1. Upload your resume (PDF, DOCX or TXT) and run a search with keywords and a location. If you save a target job title in your profile, you can leave the keywords empty and it searches for that title.
 2. WorkfinderX pulls jobs from LinkedIn and from Adzuna, which aggregates Indeed, Glassdoor, ZipRecruiter and other boards.
 3. Gemini scores every job from 0 to 100 against your resume and lists the skills you're missing.
 4. When scoring finishes you get one email listing every job at or above your match threshold. Turn this off with the "Email summary" switch.
@@ -36,6 +36,7 @@ Searches can also run on a daily schedule.
 - Logins lock after repeated failures, and password reset codes stop working after 5 wrong attempts.
 - Rate limits apply per visitor, using Cloudflare's `CF-Connecting-IP` header when present.
 - Emails only go to the account's own address, and everything that came from users, job boards or the AI is escaped.
+- Job boards only ever receive your keywords or saved job title as the search query, never text from your resume.
 - The backend refuses to start without a random `SECRET_KEY` of at least 32 characters.
 
 ## Tech stack

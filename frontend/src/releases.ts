@@ -13,9 +13,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.1.3',
+    version: '3.2.0',
     date: 'December 2026',
     label: 'latest',
+    summary: 'Searches now need keywords, or a target job title saved in your Profile.',
+    sections: [
+      {
+        type: 'notice',
+        items: [
+          'A search needs keywords, or a target job title saved on your Profile page. Before, an empty search used the top of your resume as the search term, which is usually your name and contact details, and sent it to LinkedIn and Adzuna.',
+          'Scheduled searches follow the same rule. A schedule with no keywords now searches for your target job title, and is skipped (with a note in your activity log) if you haven\'t saved one.',
+        ],
+      },
+      {
+        type: 'new',
+        items: [
+          'Target job title on the Profile page. Leave the keywords box empty on the Search page to search for it.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '3.1.3',
+    date: 'December 2026',
     sections: [
       {
         type: 'fixed',
