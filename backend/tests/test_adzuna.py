@@ -40,6 +40,7 @@ def adzuna(monkeypatch):
 
     def fake_get(url, params=None, timeout=None):
         state["api_calls"] += 1
+        state["params"] = params
         return _FakeResponse(_api_payload())
 
     def fake_resolve(client, redirect_url):
@@ -105,3 +106,16 @@ def test_cached_batch_is_not_mutated(adzuna):
     az.scrape_adzuna("python", results_wanted=5)
     (cached, _ts), = az._cache.values()
     assert all(j["url"].startswith("https://www.adzuna.com/") for j in cached)
+
+
+def test_remote_searches_do_not_send_where_remote(adzuna):
+    # Live API: where=remote returns 0 results; what_or=remote returns remote jobs.
+    az.scrape_adzuna("python", location="Remote", results_wanted=1)
+    assert "where" not in adzuna["params"]
+    assert adzuna["params"]["what_or"] == "remote"
+
+
+def test_city_searches_send_where(adzuna):
+    az.scrape_adzuna("python", location="Toronto", results_wanted=1)
+    assert adzuna["params"]["where"] == "Toronto"
+    assert "what_or" not in adzuna["params"]
