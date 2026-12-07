@@ -62,6 +62,8 @@ export interface User {
   is_admin: boolean;
   tier: string;
   daily_searches_used: number;
+  /** Searched when a search has no keywords. */
+  target_title?: string | null;
 }
 
 export interface Resume {

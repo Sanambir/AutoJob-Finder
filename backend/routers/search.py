@@ -14,7 +14,7 @@ from database import get_db
 from models import User
 from services.auth_service import get_verified_user
 from services.job_scraper import SUPPORTED_PLATFORMS
-from services.pipeline_service import SearchParams, run_search
+from services.pipeline_service import NO_QUERY_MESSAGE, SearchParams, run_search, search_query
 
 router = APIRouter()
 
@@ -94,13 +94,14 @@ async def search_jobs(
     current_user: User = Depends(get_verified_user),
     db: Session = Depends(get_db),
 ):
-    if not request.keywords.strip() and not current_user.resume_text:
-        raise HTTPException(status_code=400, detail="Provide keywords or upload a resume first")
+    query = search_query(request.keywords, current_user.target_title)
+    if not query:
+        raise HTTPException(status_code=400, detail=NO_QUERY_MESSAGE)
 
     _charge_search_quota(current_user, db)
 
     params = SearchParams(
-        keywords=request.keywords.strip(),
+        keywords=query,
         location=request.location.strip() or DEFAULT_LOCATION,
         platforms=request.platforms,
         results_per_site=request.results_per_site,
@@ -110,7 +111,7 @@ async def search_jobs(
     )
     background_tasks.add_task(run_search, current_user.id, params)
 
-    what = request.keywords.strip() or "jobs matching your resume"
+    what = query
     return SearchResponse(
         total_found=0, above_threshold=0, jobs=[],
         message=(

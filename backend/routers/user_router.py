@@ -10,7 +10,7 @@ User profile router:
 import uuid
 import io
 from fastapi import APIRouter, BackgroundTasks, Depends, UploadFile, File, HTTPException, Form, Response
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, Field
 from typing import Optional, List
 from sqlalchemy.orm import Session
 
@@ -33,11 +33,14 @@ class ProfileResponse(BaseModel):
     has_resume: bool
     is_verified: bool
     created_at: Optional[str]
+    target_title: Optional[str] = None
 
 
 class UpdateProfileBody(BaseModel):
     name: Optional[str] = None
     email: Optional[EmailStr] = None
+    # Searched when a search has no keywords. "" clears it.
+    target_title: Optional[str] = Field(None, max_length=100)
 
 
 class ChangePasswordBody(BaseModel):
@@ -143,6 +146,7 @@ def get_profile(current_user: User = Depends(get_current_user)):
         has_resume=bool(current_user.resume_text),
         is_verified=bool(current_user.is_verified),
         created_at=str(current_user.created_at) if current_user.created_at else None,
+        target_title=current_user.target_title,
     )
 
 
@@ -153,7 +157,10 @@ def update_profile(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
-    """Update name and/or email. Email change resets verification."""
+    """Update name, email and/or target job title. Email change resets verification."""
+    if body.target_title is not None:
+        current_user.target_title = body.target_title.strip() or None
+
     if body.name is not None:
         stripped = body.name.strip()
         if not stripped:
@@ -183,6 +190,7 @@ def update_profile(
         "name": current_user.name,
         "email": current_user.email,
         "is_verified": bool(current_user.is_verified),
+        "target_title": current_user.target_title,
     }
 
 

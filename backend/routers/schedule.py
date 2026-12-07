@@ -10,6 +10,7 @@ from database import get_db
 from models import User, UserSchedule
 from routers.search import clean_platforms
 from services.auth_service import get_current_user
+from services.pipeline_service import search_query
 from services.scheduler import upsert_schedule, remove_schedule
 
 router = APIRouter(prefix="/schedule", tags=["Schedule"])
@@ -65,6 +66,11 @@ def set_schedule(
         raise HTTPException(
             status_code=403,
             detail="Please verify your email address before enabling scheduled searches.",
+        )
+    if payload.enabled and not search_query(payload.keywords, current_user.target_title):
+        raise HTTPException(
+            status_code=400,
+            detail="Add keywords, or save a target job title in your profile, before turning on scheduled searches.",
         )
 
     s = db.query(UserSchedule).filter(UserSchedule.user_id == current_user.id).first()

@@ -14,6 +14,7 @@ interface ProfileData {
   has_resume: boolean
   is_verified: boolean
   created_at: string | null
+  target_title: string | null
 }
 
 function StatCard({ label, value, icon }: { label: string; value: string | number; icon: string }) {
@@ -41,6 +42,7 @@ export default function ProfilePage() {
   // Edit profile state
   const [name,  setName]  = useState(user?.name  ?? '')
   const [email, setEmail] = useState(user?.email ?? '')
+  const [targetTitle, setTargetTitle] = useState(user?.target_title ?? '')
   const [savingProfile, setSavingProfile] = useState(false)
 
   // Change password state
@@ -64,6 +66,7 @@ export default function ProfilePage() {
     if (profile) {
       setName(profile.name)
       setEmail(profile.email)
+      setTargetTitle(profile.target_title ?? '')
     }
   }, [profile])
 
@@ -80,11 +83,12 @@ export default function ProfilePage() {
     e.preventDefault()
     setSavingProfile(true)
     try {
-      const res = await apiFetch<{ name: string; email: string; is_verified: boolean }>(
+      const res = await apiFetch<{ name: string; email: string; is_verified: boolean; target_title: string | null }>(
         '/user/profile',
-        { method: 'PATCH', body: JSON.stringify({ name: name.trim(), email }) }
+        { method: 'PATCH', body: JSON.stringify({ name: name.trim(), email, target_title: targetTitle.trim() }) }
       )
-      if (user) setAuth({ ...user, name: res.name, email: res.email, is_verified: res.is_verified })
+      if (user) setAuth({ ...user, name: res.name, email: res.email, is_verified: res.is_verified, target_title: res.target_title })
+      setTargetTitle(res.target_title ?? '')
       qc.invalidateQueries({ queryKey: ['profile'] })
       toast('Profile updated!')
       if (!res.is_verified && email !== user?.email) {
@@ -206,7 +210,7 @@ export default function ProfilePage() {
           <section className="bg-[#1a1a1a] border border-white/[0.08] rounded-xl overflow-hidden">
             <div className="px-6 py-4 border-b border-white/[0.04]">
               <h3 className="text-sm font-bold text-white">Edit Profile</h3>
-              <p className="text-xs text-white/40 mt-0.5">Update your name or email address</p>
+              <p className="text-xs text-white/40 mt-0.5">Update your name, email address or target job title</p>
             </div>
             <form onSubmit={handleSaveProfile} className="p-6 flex flex-col gap-4">
               <div>
@@ -230,10 +234,26 @@ export default function ProfilePage() {
                 />
                 <p className="text-xs text-white/25 mt-1.5">Changing your email will require re-verification.</p>
               </div>
+              <div>
+                <label className="text-xs font-semibold text-white/50 mb-1.5 block uppercase tracking-wide">Target Job Title</label>
+                <input
+                  type="text"
+                  value={targetTitle}
+                  onChange={e => setTargetTitle(e.target.value)}
+                  maxLength={100}
+                  placeholder="e.g. Data Engineer"
+                  className="w-full bg-[#111] border border-white/[0.08] rounded-xl px-4 py-3 text-white text-sm placeholder:text-white/30 focus:outline-none focus:border-white/30 transition-colors"
+                />
+                <p className="text-xs text-white/25 mt-1.5">Searches and scheduled searches without keywords look for this title.</p>
+              </div>
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  disabled={savingProfile || (name.trim() === (profile?.name ?? user?.name) && email === (profile?.email ?? user?.email))}
+                  disabled={savingProfile || (
+                    name.trim() === (profile?.name ?? user?.name) &&
+                    email === (profile?.email ?? user?.email) &&
+                    targetTitle.trim() === (profile?.target_title ?? user?.target_title ?? '')
+                  )}
                   className="px-6 py-2.5 bg-white text-black text-sm font-semibold rounded-lg hover:bg-white/90 transition-all disabled:opacity-40"
                 >
                   {savingProfile ? 'Saving…' : 'Save Changes'}

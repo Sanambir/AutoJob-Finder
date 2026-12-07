@@ -215,7 +215,21 @@ class SearchParams:
     results_per_site: int = 10
     hours_old: int = 72
     country: str = "usa"
-    notify: bool = True   # the "Auto Pipeline" toggle: email matches when done
+    notify: bool = True   # the "Email summary" switch: email matches when done
+
+
+NO_QUERY_MESSAGE = "Enter keywords, or save a target job title in your profile."
+
+
+def search_query(keywords: Optional[str], target_title: Optional[str]) -> str:
+    """What to search the job boards for: the keywords, else the saved target
+    job title. Returns "" when there is neither.
+
+    Never falls back to resume text: the top of a resume is usually the
+    applicant's name and contact details, which would be sent to LinkedIn and
+    Adzuna as a search query.
+    """
+    return (keywords or "").strip() or (target_title or "").strip()
 
 
 def _load_user_for_search(user_id: str) -> Optional[dict]:
@@ -228,7 +242,10 @@ def _load_user_for_search(user_id: str) -> Optional[dict]:
             ((t or "").lower().strip(), (c or "").lower().strip())
             for t, c in db.query(Job.title, Job.company).filter(Job.user_id == user_id).all()
         }
-        return {"resume": user.resume_text or "", "email": user.email, "name": user.name, "seen": seen}
+        return {
+            "resume": user.resume_text or "", "email": user.email, "name": user.name,
+            "target_title": user.target_title, "seen": seen,
+        }
     finally:
         db.close()
 
@@ -239,9 +256,10 @@ async def run_search(user_id: str, params: SearchParams) -> None:
     if not user:
         return
 
-    # TODO: with no keywords this searches on the first 80 characters of the
-    # resume, which is usually the applicant's name and contact details.
-    query = params.keywords or user["resume"][:80]
+    query = search_query(params.keywords, user["target_title"])
+    if not query:
+        await asyncio.to_thread(log_activity, user_id, "error", f"Search skipped: {NO_QUERY_MESSAGE}")
+        return
 
     # Scrape one platform at a time to keep peak memory down.
     loop = asyncio.get_running_loop()

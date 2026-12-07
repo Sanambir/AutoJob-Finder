@@ -84,10 +84,13 @@ export default function SearchPage() {
   const searchesUsed = user?.daily_searches_used ?? 0
   const atLimit = !user?.is_admin && searchesUsed >= tierLimit
 
+  // Used when the keywords box is empty. Resume text is never sent as a query.
+  const savedTitle = user?.target_title?.trim() ?? ''
+
   async function handleSearch(e: FormEvent) {
     e.preventDefault()
-    if (!keywords.trim() && !activeResume) {
-      toast('Enter keywords or upload a resume first', false)
+    if (!keywords.trim() && !savedTitle) {
+      toast('Enter keywords, or save a target job title in your Profile.', false)
       return
     }
     if (platforms.length === 0) {
@@ -200,9 +203,18 @@ export default function SearchPage() {
               type="text"
               value={keywords}
               onChange={e => setKeywords(e.target.value)}
-              placeholder="e.g. Senior React Developer, Product Manager…"
+              placeholder={savedTitle ? `Leave empty to search for "${savedTitle}"` : 'e.g. Senior React Developer, Product Manager…'}
               className="w-full bg-[#1a1a1a] border border-white/[0.08] rounded-xl px-4 py-3 text-white text-sm placeholder:text-white/20 focus:outline-none focus:border-white/25"
             />
+            {!savedTitle && (
+              <p className="text-white/30 text-xs mt-2">
+                Required.{' '}
+                <button type="button" onClick={() => navigate('/profile')} className="underline underline-offset-2 hover:text-white/60 transition-colors">
+                  Save a target job title
+                </button>{' '}
+                to search without typing keywords.
+              </p>
+            )}
           </div>
 
           {/* Location + Region (region only shown when Job Boards selected) */}

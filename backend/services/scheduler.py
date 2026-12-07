@@ -16,7 +16,8 @@ def _run_user_search(user_id: str):
     import asyncio
     from database import SessionLocal
     from models import UserSchedule, User
-    from services.pipeline_service import SearchParams, run_search
+    from routers.activity import log_activity
+    from services.pipeline_service import NO_QUERY_MESSAGE, SearchParams, run_search, search_query
 
     db = SessionLocal()
     try:
@@ -30,8 +31,15 @@ def _run_user_search(user_id: str):
             logger.info("Skipping scheduled search for unverified user %s", user_id)
             return
 
+        # Resolved at run time, so a target title saved after the schedule is used.
+        query = search_query(sched.keywords, user.target_title)
+        if not query:
+            logger.info("Skipping scheduled search for user %s: no keywords or target title", user_id)
+            log_activity(user_id, "error", f"Scheduled search skipped: {NO_QUERY_MESSAGE}")
+            return
+
         params = SearchParams(
-            keywords=sched.keywords or "",
+            keywords=query,
             location=sched.location or "Remote",
             platforms=sched.platforms or ["linkedin", "adzuna"],
             results_per_site=sched.results_per_site or 10,

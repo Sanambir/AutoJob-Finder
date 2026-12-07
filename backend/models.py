@@ -32,6 +32,7 @@ class User(Base):
     tier                  = Column(String, default="free", nullable=False)  # "free" | "premium"
     daily_searches_used   = Column(Integer, default=0, nullable=False)
     last_search_date      = Column(String, nullable=True)  # ISO date "YYYY-MM-DD", resets counter daily
+    target_title          = Column(String, nullable=True)  # searched when a search has no keywords
     created_at   = Column(DateTime(timezone=True), server_default=func.now())
 
     jobs         = relationship("Job",          back_populates="user", cascade="all, delete-orphan")
