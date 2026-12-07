@@ -223,7 +223,9 @@ def _fetch_from_api(
         "content-type":     "application/json",
     }
     if is_remote:
-        params["where"] = "remote"
+        # Adzuna has no remote filter, and "where" is a place name: where=remote
+        # matches nothing. Require the word "remote" in the posting instead.
+        params["what_or"] = "remote"
     elif location.strip():
         params["where"] = location.strip()
 

@@ -21,7 +21,7 @@ export const RELEASES: Release[] = [
         type: 'fixed',
         items: [
           'Cover letters, resume suggestions and interview prep now read your whole resume. Before, they only saw the first part, usually your contact details and summary, and missed your work history.',
-          'Adzuna searches often ran out of time and returned no Adzuna jobs. That is fixed.',
+          'Adzuna returned no jobs at all for remote searches, and other Adzuna searches often ran out of time. Both are fixed.',
           'Downloading a cover letter as a PDF failed when the text contained characters like "<" or "&".',
           'Saved jobs now show their deadline and interview prep, like the main feed does.',
           'LinkedIn results now respect the "posted within" setting.',
