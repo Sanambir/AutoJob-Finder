@@ -1,15 +1,24 @@
 import { useState, useEffect } from 'react'
 import { useQueryClient, useQuery } from '@tanstack/react-query'
-import type { Job, Resume } from '../types'
+import type { Job, JobSummary, KanbanStage, Resume } from '../types'
 import StatusBadge from './StatusBadge'
 import { apiFetch } from '../api/client'
 import { useToast } from './Toast'
 
 interface Props {
-  job: Job | null
+  /** The job picked from a list. The drawer loads the full record itself. */
+  job: JobSummary | null
   onClose: () => void
-  onStageChange?: (job: Job, stage: string) => void
+  onStageChange?: (job: JobSummary, stage: string) => void
   onDelete?: (jobId: string) => void
+}
+
+const IN_PROGRESS: Job['status'][] = ['pending', 'queued', 'scoring', 'tailoring', 'emailing']
+
+// Shown until the full record arrives (lists don't carry these fields).
+const DETAIL_PLACEHOLDER: Pick<Job, 'resume' | 'job_description' | 'applicant_name' | 'recipient_email' | 'resume_suggestions' | 'cover_letter' | 'interview_prep'> = {
+  resume: '', job_description: '', applicant_name: '', recipient_email: '',
+  resume_suggestions: null, cover_letter: null, interview_prep: null,
 }
 
 const KANBAN_STAGES = ['discovered', 'applied', 'interview', 'offer', 'rejected'] as const
@@ -31,7 +40,7 @@ function daysUntil(dateStr: string | null): number | null {
   return Math.ceil(diff / 86_400_000)
 }
 
-export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Props) {
+export default function JobDrawer({ job: summary, onClose, onStageChange, onDelete }: Props) {
   const [notes, setNotes]               = useState('')
   const [savingNotes, setSavingNotes]   = useState(false)
   const [descOpen, setDescOpen]         = useState(false)
@@ -57,29 +66,43 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
     staleTime: 60_000,
   })
 
-  // Reset local state whenever a different job is opened
+  // The full record for the open job. Kept fresh while something is running,
+  // so stage changes, scoring and generated text show up without reopening.
+  const jobId = summary?.id
+  const { data: detail } = useQuery({
+    queryKey: ['job-detail', jobId],
+    queryFn:  () => apiFetch<Job>(`/jobs/${jobId}`),
+    enabled:  !!jobId,
+    refetchInterval: (query) => {
+      if (generating || generatingPrep) return 2000
+      const status = query.state.data?.status
+      return status && IN_PROGRESS.includes(status) ? 3000 : false
+    },
+  })
+  const loaded = detail && detail.id === jobId ? detail : undefined
+  const job: Job | null = summary ? (loaded ?? { ...DETAIL_PLACEHOLDER, ...summary }) : null
+
+  // Reset transient state whenever a different job is opened
   useEffect(() => {
-    setNotes(job?.notes ?? '')
     setDescOpen(false)
     setCoverPending(null)
     setPrepPending(null)
-    setCoverLetter(job?.cover_letter ?? null)
-    setResumeSuggestions(job?.resume_suggestions ?? null)
-    setInterviewPrep(job?.interview_prep ?? null)
-    setDeadline(job?.deadline ?? '')
-    // Pre-select the resume that was used for this job
-    setSelectedResumeId(job?.resume_id ?? '')
-  }, [job?.id])
+  }, [jobId])
 
-  // Poll the job while a generation is running
-  const { data: freshJob } = useQuery({
-    queryKey: ['job-detail', job?.id],
-    queryFn:  () => apiFetch<Job>(`/jobs/${job!.id}`),
-    enabled:  (generating || generatingPrep) && !!job?.id,
-    refetchInterval: 2000,
-  })
+  // Fill the editable fields once this job's full record has loaded
+  useEffect(() => {
+    if (!loaded) return
+    setNotes(loaded.notes ?? '')
+    setCoverLetter(loaded.cover_letter ?? null)
+    setResumeSuggestions(loaded.resume_suggestions ?? null)
+    setInterviewPrep(loaded.interview_prep ?? null)
+    setDeadline(loaded.deadline ?? '')
+    // Pre-select the resume that was used for this job
+    setSelectedResumeId(loaded.resume_id ?? '')
+  }, [loaded?.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
+    const freshJob = loaded
     if (!freshJob) return
     if (coverPending && freshJob.updated_at !== coverPending.updatedAt) {
       if (freshJob.cover_letter && freshJob.cover_letter !== coverPending.previous) {
@@ -105,7 +128,7 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
         toast(freshJob.error, false)
       }
     }
-  }, [freshJob]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loaded]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Stop waiting after GENERATION_TIMEOUT_MS
   useEffect(() => {
@@ -136,6 +159,7 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
       })
       toast('Notes saved!')
       qc.invalidateQueries({ queryKey: ['jobs'] })
+      qc.invalidateQueries({ queryKey: ['job-detail', job.id] })
     } catch (e) {
       toast((e as Error).message, false)
     } finally {
@@ -154,6 +178,7 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
       setDeadline(value)
       toast(value ? 'Deadline saved!' : 'Deadline cleared.')
       qc.invalidateQueries({ queryKey: ['jobs'] })
+      qc.invalidateQueries({ queryKey: ['job-detail', job.id] })
     } catch (e) {
       toast((e as Error).message, false)
     } finally {
@@ -163,12 +188,20 @@ export default function JobDrawer({ job, onClose, onStageChange, onDelete }: Pro
 
   async function changeStage(stage: string) {
     if (!job) return
-    await apiFetch(`/jobs/${job.id}/stage`, {
-      method: 'PATCH',
-      body: JSON.stringify({ stage }),
-    })
-    qc.invalidateQueries({ queryKey: ['jobs'] })
-    onStageChange?.(job, stage)
+    try {
+      await apiFetch(`/jobs/${job.id}/stage`, {
+        method: 'PATCH',
+        body: JSON.stringify({ stage }),
+      })
+      // Show the new stage in the open drawer right away
+      qc.setQueryData<Job>(['job-detail', job.id], old => old ? { ...old, kanban_stage: stage as KanbanStage } : old)
+      qc.invalidateQueries({ queryKey: ['jobs'] })
+      qc.invalidateQueries({ queryKey: ['jobs-board'] })
+      qc.invalidateQueries({ queryKey: ['saved-full'] })
+      onStageChange?.(job, stage)
+    } catch (e) {
+      toast((e as Error).message, false)
+    }
   }
 
   async function retryJob() {

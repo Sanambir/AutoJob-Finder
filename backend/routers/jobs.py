@@ -7,7 +7,7 @@ from pydantic import BaseModel
 from typing import List, Optional
 import uuid, io
 from datetime import datetime, timedelta
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from sqlalchemy import func as sqla_func
 
 from database import get_db
@@ -29,21 +29,20 @@ class JobCreate(BaseModel):
     applicant_name: str = "Applicant"
 
 
-class JobRecord(BaseModel):
+class JobSummary(BaseModel):
+    """What lists (Feed, Board, Saved) need: no resume, description or generated text.
+
+    The Feed polls this every few seconds, so it must stay small. Full records
+    come from GET /jobs/{id}.
+    """
     id: str
     title: str
     company: str
     url: str
-    resume: str
-    job_description: str
-    recipient_email: str
-    applicant_name: str
     status: str = "pending"
     match_score: Optional[int] = None
     reasoning: Optional[str] = None
     missing_skills: List[str] = []
-    resume_suggestions: Optional[str] = None
-    cover_letter: Optional[str] = None
     created_at: str = ""
     updated_at: str = ""
     error: Optional[str] = None
@@ -55,37 +54,59 @@ class JobRecord(BaseModel):
     salary_min: Optional[str] = None
     salary_max: Optional[str] = None
     job_type: Optional[str] = None
-    interview_prep: Optional[str] = None
     deadline: Optional[str] = None
     is_expired: bool = False
     resume_id: Optional[str] = None
 
-    class Config:
-        from_attributes = True
+
+class JobRecord(JobSummary):
+    resume: str
+    job_description: str
+    recipient_email: str
+    applicant_name: str
+    resume_suggestions: Optional[str] = None
+    cover_letter: Optional[str] = None
+    interview_prep: Optional[str] = None
 
 
-def _to_record(job: Job) -> dict:
+# Columns only the full record needs; skipped when loading lists.
+_HEAVY_COLUMNS = (
+    Job.resume, Job.job_description, Job.resume_suggestions,
+    Job.cover_letter, Job.interview_prep,
+)
+LIST_OPTIONS = [defer(c) for c in _HEAVY_COLUMNS]
+MAX_PAGE_SIZE = 500
+
+
+def _to_summary(job: Job) -> dict:
     return {
         "id": job.id, "title": job.title, "company": job.company, "url": job.url,
-        "resume": job.resume, "job_description": job.job_description,
-        "applicant_name": job.applicant_name, "recipient_email": job.recipient_email,
         "status": job.status, "match_score": job.match_score, "reasoning": job.reasoning,
-        "missing_skills": job.missing_skills or [], "resume_suggestions": job.resume_suggestions,
-        "cover_letter": job.cover_letter, "created_at": job.created_at or "",
+        "missing_skills": job.missing_skills or [], "created_at": job.created_at or "",
         "updated_at": job.updated_at or "", "error": job.error, "platform": job.platform,
         "location": job.location, "date_posted": job.date_posted,
         "kanban_stage": job.kanban_stage or "discovered",
         "notes": job.notes, "salary_min": job.salary_min,
         "salary_max": job.salary_max, "job_type": job.job_type,
-        "interview_prep": job.interview_prep,
         "deadline": job.deadline,
         "is_expired": bool(job.is_expired),
         "resume_id": job.resume_id,
     }
 
 
+def _to_record(job: Job) -> dict:
+    return {
+        **_to_summary(job),
+        "resume": job.resume, "job_description": job.job_description,
+        "applicant_name": job.applicant_name, "recipient_email": job.recipient_email,
+        "resume_suggestions": job.resume_suggestions,
+        "cover_letter": job.cover_letter,
+        "interview_prep": job.interview_prep,
+    }
+
+
 class JobsPage(BaseModel):
-    jobs: List[JobRecord]
+    jobs: List[JobSummary]
     total: int
     page: int
     page_size: int
@@ -104,10 +125,10 @@ def list_jobs(
 
     Query params:
       - page      : 1-based page number (default 1)
-      - page_size : results per page, capped at 100 (default 20)
+      - page_size : results per page, capped at MAX_PAGE_SIZE (default 20)
       - status    : filter by status string e.g. ?status=emailed
     """
-    page_size = min(max(page_size, 1), 100)
+    page_size = min(max(page_size, 1), MAX_PAGE_SIZE)
     page = max(page, 1)
 
     q = db.query(Job).filter(Job.user_id == current_user.id)
@@ -116,13 +137,14 @@ def list_jobs(
 
     total = q.count()
     jobs = (
-        q.order_by(Job.created_at.desc())
+        q.options(*LIST_OPTIONS)
+        .order_by(Job.created_at.desc())
         .offset((page - 1) * page_size)
         .limit(page_size)
         .all()
     )
     return JobsPage(
-        jobs=[_to_record(j) for j in jobs],
+        jobs=[_to_summary(j) for j in jobs],
         total=total,
         page=page,
         page_size=page_size,

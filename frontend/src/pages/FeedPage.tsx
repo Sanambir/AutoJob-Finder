@@ -2,12 +2,16 @@ import { useState, useMemo } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { apiFetch } from '../api/client'
-import type { Job, JobsPage, Stats } from '../types'
+import type { JobSummary, JobsPage, Stats } from '../types'
 import JobCard from '../components/JobCard'
 import JobDrawer from '../components/JobDrawer'
 import { useToast } from '../components/Toast'
 
-const IN_PROGRESS: Job['status'][] = ['queued', 'scoring', 'tailoring', 'emailing']
+const IN_PROGRESS: JobSummary['status'][] = ['pending', 'queued', 'scoring', 'tailoring', 'emailing']
+// Poll fast only while jobs are being processed. The slow poll picks up jobs
+// from searches still scraping or from scheduled runs.
+const FAST_POLL_MS = 3_000
+const IDLE_POLL_MS = 30_000
 const PAGE_SIZE = 30
 
 const FILTERS = [
@@ -24,7 +28,7 @@ export default function FeedPage() {
   const navigate = useNavigate()
   const [filter, setFilter] = useState('')
   const [page, setPage] = useState(1)
-  const [selectedJob, setSelectedJob] = useState<Job | null>(null)
+  const [selectedJob, setSelectedJob] = useState<JobSummary | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [selectionMode, setSelectionMode] = useState(false)
   const [bulkStage, setBulkStage] = useState('')
@@ -43,7 +47,7 @@ export default function FeedPage() {
     refetchOnMount: 'always',
     refetchInterval: (query) => {
       const jobs = query.state.data?.jobs ?? []
-      return jobs.some(j => IN_PROGRESS.includes(j.status)) ? 3000 : 5_000
+      return jobs.some(j => IN_PROGRESS.includes(j.status)) ? FAST_POLL_MS : IDLE_POLL_MS
     },
   })
 
@@ -55,7 +59,7 @@ export default function FeedPage() {
 
   const { data: savedData = [] } = useQuery({
     queryKey: ['saved'],
-    queryFn: () => apiFetch<Job[]>('/saved'),
+    queryFn: () => apiFetch<JobSummary[]>('/saved'),
   })
 
   const bookmarkedIds = useMemo(() => new Set(savedData.map(j => j.id)), [savedData])
@@ -124,7 +128,7 @@ export default function FeedPage() {
       return { snapshot }
     },
     onSuccess: () => {
-      toast('Job deleted')
+      toast('JobSummary deleted')
       setSelectedJob(null)
       qc.invalidateQueries({ queryKey: ['jobs'] })
       qc.invalidateQueries({ queryKey: ['stats'] })
@@ -176,7 +180,7 @@ export default function FeedPage() {
     setSelectedIds(new Set(jobs.map(j => j.id)))
   }
 
-  async function toggleBookmark(job: Job) {
+  async function toggleBookmark(job: JobSummary) {
     const isBookmarked = bookmarkedIds.has(job.id)
     try {
       if (isBookmarked) {

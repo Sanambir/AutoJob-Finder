@@ -8,15 +8,15 @@ from typing import List
 from database import get_db
 from models import User, Job, SavedJob
 from services.auth_service import get_current_user
-from routers.jobs import JobRecord, _to_record
+from routers.jobs import JobSummary, _to_summary
 
 router = APIRouter(prefix="/saved", tags=["Saved Jobs"])
 
 
-@router.get("", response_model=List[JobRecord])
+@router.get("", response_model=List[JobSummary])
 def list_saved(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)):
     saved = db.query(SavedJob).filter(SavedJob.user_id == current_user.id).all()
-    return [_to_record(s.job) for s in saved if s.job]
+    return [_to_summary(s.job) for s in saved if s.job]
 
 
 @router.post("/{job_id}", status_code=201)

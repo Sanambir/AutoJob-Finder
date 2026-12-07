@@ -36,8 +36,16 @@ export interface Job {
   resume_id: string | null;
 }
 
+/** Fields only GET /jobs/{id} returns; lists (Feed, Board, Saved) leave them out. */
+export type JobDetailField =
+  | 'resume' | 'job_description' | 'applicant_name' | 'recipient_email'
+  | 'resume_suggestions' | 'cover_letter' | 'interview_prep';
+
+/** A job as returned by GET /jobs and GET /saved. */
+export type JobSummary = Omit<Job, JobDetailField>;
+
 export interface JobsPage {
-  jobs: Job[];
+  jobs: JobSummary[];
   total: number;
   page: number;
   page_size: number;

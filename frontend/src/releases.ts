@@ -13,9 +13,29 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.1.2',
+    version: '3.1.3',
     date: 'December 2026',
     label: 'latest',
+    sections: [
+      {
+        type: 'fixed',
+        items: [
+          'The Board now shows up to 500 jobs. It used to stop at 100 without saying so.',
+          'Changing a job\'s stage now updates the open job panel straight away.',
+          'Opening or refreshing /docs now shows the Docs page instead of a technical API page.',
+        ],
+      },
+      {
+        type: 'improved',
+        items: [
+          'The Feed uses far less data. It no longer downloads every resume and job description every few seconds, and it checks for updates less often when nothing is running.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '3.1.2',
+    date: 'December 2026',
     sections: [
       {
         type: 'fixed',
