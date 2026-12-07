@@ -1,5 +1,6 @@
-version: '3.9'
-
+# Self-hosting stack. Settings come from backend/.env (copy backend/.env.example).
+# The app answers on port 8080 by default; put an HTTPS reverse proxy in front.
+# Never run `docker compose down -v`: -v deletes the database volume.
 services:
   backend:
     build:
@@ -7,31 +8,13 @@ services:
       dockerfile: Dockerfile
     container_name: workfinderx-backend
     restart: unless-stopped
+    env_file:
+      - ./backend/.env
     environment:
-      # Set all of these in Coolify's environment variable UI.
-      # For local dev, create backend/.env and use env_file instead.
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
-      - GEMINI_MODEL=${GEMINI_MODEL:-gemini-2.0-flash}
-      - SECRET_KEY=${SECRET_KEY}
-      - ACCESS_TOKEN_EXPIRE_MINUTES=${ACCESS_TOKEN_EXPIRE_MINUTES:-10080}
-      - SMTP_HOST=${SMTP_HOST}
-      - SMTP_PORT=${SMTP_PORT:-465}
-      - SMTP_EMAIL=${SMTP_EMAIL}
-      - SMTP_PASSWORD=${SMTP_PASSWORD}
-      - SMTP_FROM_EMAIL=${SMTP_FROM_EMAIL}
-      - MATCH_THRESHOLD=${MATCH_THRESHOLD:-75}
-      - COOKIE_SECURE=${COOKIE_SECURE:-true}
-      - ADMIN_EMAIL=${ADMIN_EMAIL}
-      - FRONTEND_URL=${FRONTEND_URL}
-      - DB_PATH=/app/data/workfinderx.db
-      - ADZUNA_APP_ID=${ADZUNA_APP_ID}
-      - ADZUNA_APP_KEY=${ADZUNA_APP_KEY}
+      DB_PATH: /app/data/workfinderx.db
     volumes:
-      - db_data:/app/data           # named volume — survives redeployments
+      - db_data:/app/data
     healthcheck:
-      # Coolify uses this to decide when the new backend container is ready
-      # before routing traffic to it. Keeps the old container alive until
-      # the new one passes, eliminating the "no available server" gap.
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 5s
@@ -46,25 +29,17 @@ services:
       dockerfile: Dockerfile
     container_name: workfinderx-frontend
     restart: unless-stopped
-    expose:
-      - "80"                        # internal only — Coolify's Traefik routes to this
+    ports:
+      - "${PORT:-8080}:80"
     depends_on:
       - backend
-    # No health check — nginx starts in <1s (confirmed by logs) and Traefik
-    # waits for "healthy" status before routing, so a health check creates a
-    # 10s+ gap where nothing serves requests ("no available server").
-    # Without a health check the container is always considered healthy and
-    # Traefik routes to it immediately on start.
-    #
-    # Give nginx 30s to finish serving in-flight requests before Docker kills
-    # it. Without this, Docker sends SIGKILL immediately on deploy and active
-    # requests get dropped mid-response.
+    # Let nginx finish in-flight requests before Docker stops it.
     stop_grace_period: 30s
     networks:
       - workfinderx
 
 volumes:
-  db_data:                          # named volume for SQLite persistence
+  db_data:
 
 networks:
   workfinderx:

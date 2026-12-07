@@ -1,174 +1,175 @@
 # WorkfinderX
 
-AI-powered job discovery platform that automates the entire application pipeline: **search → score → tailor resume → generate cover letter → email**.
+WorkfinderX finds jobs, scores each one against your resume with Google Gemini, and emails you a summary of the good matches. When you find a job you want, it writes a tailored cover letter, resume suggestions and interview prep on request.
 
-Built with FastAPI, React, and Google Gemini AI.
+Live at https://workfinderx.sanambir.com
 
-Live at : https://workfinderx.sanambir.com
+## How it works
 
----
+1. Upload your resume (PDF, DOCX or TXT) and run a search with keywords and a location.
+2. WorkfinderX pulls jobs from LinkedIn and from Adzuna, which aggregates Indeed, Glassdoor, ZipRecruiter and other boards.
+3. Gemini scores every job from 0 to 100 against your resume and lists the skills you're missing.
+4. When scoring finishes you get one email listing every job at or above your match threshold. Turn this off with the "Email summary" switch.
+5. Open any job to generate a cover letter (with resume suggestions) or interview prep. These are only made when you ask, so searches stay fast and cheap.
+
+Searches can also run on a daily schedule.
 
 ## Features
 
-- **Multi-platform job scraping** — LinkedIn, Indeed, Glassdoor, ZipRecruiter via jobspy
-- **AI scoring** — Gemini scores each job against your resume (0–100%)
-- **Resume tailoring** — AI rewrites your resume bullets for each matched role
-- **Cover letter generation** — personalised cover letter per job
-- **Auto email** — sends your tailored application via SMTP when score exceeds threshold
-- **Kanban board** — drag-and-drop pipeline (Discovered → Applied → Interview → Offer → Rejected)
-- **Daily scheduler** — runs searches automatically at a configured time
-- **Admin panel** — user management, job monitoring, system health, activity feed
-- **httpOnly cookie auth** — secure JWT sessions, email verification, account lockout
+- Job search across LinkedIn (via jobspy) and Adzuna, with duplicate removal
+- AI match scores with reasoning and missing skills
+- One summary email per search
+- Cover letters, resume suggestions and interview prep on demand, with PDF download for cover letters
+- Several resumes per account: one active resume for scoring, and any of them can be picked for a cover letter
+- Feed with filters and bulk actions, saved jobs, and a drag-and-drop board (Discovered, Applied, Interview, Offer, Rejected)
+- Application deadlines with email reminders
+- Daily scheduled searches
+- Analytics and an activity log
+- Free and premium tiers (3 and 10 searches a day)
+- Admin panel for users, jobs, system health, analytics and a site-wide banner
+- Patch notes page at `/changelog`, with a one-time "What's new" bar in the app for big releases
 
----
+## Security
 
-## Tech Stack
+- Sessions are JWTs in httpOnly cookies. Changing or resetting a password signs out every other session.
+- Email verification is required before searching, scheduling or generating documents.
+- Logins lock after repeated failures, and password reset codes stop working after 5 wrong attempts.
+- Rate limits apply per visitor, using Cloudflare's `CF-Connecting-IP` header when present.
+- Emails only go to the account's own address, and everything that came from users, job boards or the AI is escaped.
+- The backend refuses to start without a random `SECRET_KEY` of at least 32 characters.
+
+## Tech stack
 
 | Layer | Technology |
 |---|---|
-| Backend | FastAPI, SQLAlchemy, SQLite |
-| Frontend | React 18, Vite, Tailwind CSS, TanStack Query |
-| AI | Google Gemini 2.0 Flash |
-| Email | Resend SMTP (or any SMTP provider) |
-| Auth | JWT + bcrypt, httpOnly cookies |
-| Proxy | Nginx |
-| Deployment | Docker Compose, Coolify |
+| Backend | Python 3.11, FastAPI, SQLAlchemy, SQLite, APScheduler |
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, TanStack Query, Zustand |
+| AI | Google Gemini (Flash Lite models for scoring, Flash models for writing) |
+| Jobs | jobspy (LinkedIn), Adzuna API |
+| Email | Any SMTP provider (port 465 SSL or 587 STARTTLS) |
+| Serving | nginx in the frontend container, Docker Compose |
 
----
+## Gemini models and free-tier limits
 
-## Deploy on Coolify
+Free-tier Gemini quotas are counted per model, so WorkfinderX gives each kind of work an ordered list of models. If a model hits its limit, the app moves to the next one in the list. A model that runs out for the day is skipped until the daily reset (midnight Pacific time). Requests are also paced so no model goes over its per-minute limit.
 
-### 1 — Prerequisites
+| Work | Default models | Free-tier limit per model |
+|---|---|---|
+| Scoring (one request per job) | `gemini-3.5-flash-lite`, then `gemini-3.1-flash-lite` | 15 per minute, 500 per day |
+| Cover letters, suggestions, interview prep | `gemini-3-flash-preview`, then `gemini-3.8-flash`, then `gemini-3.6-flash` | 5 per minute, 20 per day |
 
-- A server with [Coolify](https://coolify.io) installed (or Coolify Cloud)
-- This repo connected to your Coolify instance
+Change the lists with `SCORING_MODELS` and `TAILOR_MODELS`. If you enable billing on your Gemini project, raise the per-minute budgets with `GEMINI_RPM`, for example `GEMINI_RPM=*=1000`.
 
-### 2 — Create resource in Coolify
+## Run it locally
 
-1. **New Resource → Docker Compose**
-2. Connect this GitHub repo, branch `main`
-3. Docker Compose file: `docker-compose.yml`
+You need Python 3.11 and Node 20.
 
-### 3 — Environment variables
-
-Set these in Coolify's **Environment Variables** tab:
-
-```env
-# AI
-GOOGLE_API_KEY=your_gemini_api_key
-GEMINI_MODEL=gemini-2.0-flash
-
-# Auth
-SECRET_KEY=a_long_random_secret_string_at_least_32_chars
-ACCESS_TOKEN_EXPIRE_MINUTES=10080
-
-# SMTP (example uses Resend)
-SMTP_HOST=smtp.resend.com
-SMTP_PORT=465
-SMTP_EMAIL=resend
-SMTP_PASSWORD=re_your_resend_api_key
-SMTP_FROM_EMAIL=noreply@yourdomain.com
-
-# App
-MATCH_THRESHOLD=75
-COOKIE_SECURE=true
-ADMIN_EMAIL=your@email.com
-FRONTEND_URL=https://yourapp.yourdomain.com
-```
-
-### 4 — Domain
-
-1. Add your domain in Coolify's **Domains** tab
-2. Point an `A` record at your server IP in your DNS provider
-3. Enable HTTPS — Coolify handles Let's Encrypt automatically
-
-### 5 — Deploy
-
-Hit **Deploy**. Coolify builds both images and starts the stack. The SQLite database is persisted in a named Docker volume (`db_data`) and survives all future redeployments.
-
-### 6 — First login
-
-Register an account, then verify your email. The `ADMIN_EMAIL` user is automatically granted admin access on each server start.
-
----
-
-## Local Development
-
-### Backend
+Backend:
 
 ```bash
 cd backend
 python -m venv venv
-# Windows
-venv\Scripts\activate
-# macOS/Linux
-source venv/bin/activate
-
+source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
-cp .env.example .env   # fill in your keys
+cp .env.example .env            # then fill in your keys
 uvicorn main:app --reload --port 8000
 ```
 
-### Frontend
+Frontend, in a second terminal:
 
 ```bash
 cd frontend
 npm install
-npm run dev            # http://localhost:5173
+npm run dev                     # http://localhost:5173
 ```
 
-Vite proxies `/api` to `http://localhost:8000` automatically.
+Vite forwards `/api` to the backend on port 8000. New accounts need a verified email before they can search; without SMTP configured, set `is_verified = 1` for your user in the SQLite database.
 
----
+To see the interactive API docs while developing, set `ENABLE_API_DOCS=true` and open http://localhost:8000/docs. They are off by default.
 
-## Environment Variables Reference
+## Tests
 
-| Variable | Required | Default | Description |
+```bash
+cd backend
+pip install pytest
+python -m pytest
+```
+
+The tests use a temporary database and never contact Gemini, SMTP or the job boards.
+
+## Self-hosting with Docker Compose
+
+1. Copy `backend/.env.example` to `backend/.env` and fill it in. For a public site set `COOKIE_SECURE=true` and `FRONTEND_URL` to your HTTPS address.
+2. Run `docker compose up -d --build`.
+3. The app answers on port 8080 (change it with `PORT` in your shell or a root `.env` file). Put a reverse proxy with HTTPS in front of it.
+4. Register, verify your email, and restart the backend once. The verified account whose email matches `ADMIN_EMAIL` becomes an admin on startup.
+
+The SQLite database lives in the `db_data` Docker volume and survives rebuilds. Never run `docker compose down -v`, because `-v` deletes that volume.
+
+### Deploying updates
+
+`scripts/deploy.sh` runs on the server. It expects the compose file and `.env` one directory above the repo checkout (`<stack>/docker-compose.yml`, `<stack>/.env`, `<stack>/src/`):
+
+```bash
+ssh your-server /path/to/stack/src/scripts/deploy.sh            # deploy origin/main
+ssh your-server /path/to/stack/src/scripts/deploy.sh <commit>   # deploy or roll back to a commit
+```
+
+It backs up the database, checks out the code, builds the images, runs the backend tests inside the new image, restarts the containers, waits for the health check and prunes old images. If the build or the tests fail, the running version is left alone. At the end it prints the command to roll back.
+
+## Configuration
+
+All settings are environment variables, read by the backend.
+
+| Variable | Required | Default | What it does |
 |---|---|---|---|
-| `GOOGLE_API_KEY` | ✅ | — | Gemini API key from Google AI Studio |
-| `GEMINI_MODEL` | | `gemini-2.0-flash` | Gemini model ID |
-| `SECRET_KEY` | ✅ | — | JWT signing secret (min 32 chars) |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | | `10080` | Session duration (7 days) |
-| `SMTP_HOST` | ✅ | — | SMTP server hostname |
-| `SMTP_PORT` | | `465` | 465 = SSL, 587 = STARTTLS |
-| `SMTP_EMAIL` | ✅ | — | SMTP username |
-| `SMTP_PASSWORD` | ✅ | — | SMTP password or API key |
-| `SMTP_FROM_EMAIL` | ✅ | — | From address on sent emails |
-| `MATCH_THRESHOLD` | | `75` | Minimum score (0–100) to trigger email |
-| `COOKIE_SECURE` | | `false` | Set `true` in production (requires HTTPS) |
-| `ADMIN_EMAIL` | | — | Email of the user to auto-grant admin |
-| `FRONTEND_URL` | | — | Full URL of the frontend (for email links) |
+| `GOOGLE_API_KEY` | yes | | Gemini API key from Google AI Studio |
+| `SECRET_KEY` | yes | | JWT signing key, random, at least 32 characters |
+| `SCORING_MODELS` | | `gemini-3.5-flash-lite,gemini-3.1-flash-lite` | Models for scoring, tried in order |
+| `TAILOR_MODELS` | | `gemini-3-flash-preview,gemini-3.8-flash,gemini-3.6-flash` | Models for cover letters, suggestions and interview prep |
+| `GEMINI_RPM` | | Flash Lite 15, others 5 | Per-minute budgets, e.g. `gemini-3-flash-preview=10,*=5` |
+| `SMTP_HOST` | for email | `smtp.gmail.com` | SMTP server |
+| `SMTP_PORT` | | `587` | 465 uses SSL, anything else uses STARTTLS |
+| `SMTP_EMAIL` | for email | | SMTP username |
+| `SMTP_PASSWORD` | for email | | SMTP password or API key |
+| `SMTP_FROM_EMAIL` | | `SMTP_EMAIL` | From address |
+| `ADZUNA_APP_ID`, `ADZUNA_APP_KEY` | for Adzuna | | Free keys from developer.adzuna.com |
+| `MATCH_THRESHOLD` | | `75` | Default score needed to appear in the summary email |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | | `10080` | Session length (7 days) |
+| `COOKIE_SECURE` | | `false` | Set `true` behind HTTPS |
+| `FRONTEND_URL` | | `http://localhost:5173` | Public address, used in email links |
+| `ADMIN_EMAIL` | | | Verified account to make admin on startup |
+| `DB_PATH` | | `./workfinderx.db` | SQLite file location (`/app/data/workfinderx.db` in Docker) |
+| `ENABLE_API_DOCS` | | `false` | Serve Swagger at `/docs` and the OpenAPI schema |
+| `DEFAULT_LOCATION` | | `Remote` | Default search location |
+| `DEFAULT_RESULTS_EACH` | | `10` | Default results per platform |
 
----
-
-## Project Structure
+## Project structure
 
 ```
-AutoJob-Finder/
-├── backend/
-│   ├── main.py              # FastAPI app, lifespan, admin bootstrap
-│   ├── models.py            # SQLAlchemy ORM models
-│   ├── database.py          # Engine, session, migrations
-│   ├── config.py            # Environment config
-│   ├── requirements.txt
-│   ├── Dockerfile
-│   └── routers/
-│       ├── auth.py          # Login, register, verify email, cookies
-│       ├── jobs.py          # Job CRUD, stats, kanban
-│       ├── search.py        # Multi-platform search + pipeline
-│       ├── pipeline.py      # Manual score→tailor→email
-│       ├── admin.py         # Admin panel API
-│       ├── user_router.py   # Profile, resume upload/delete
-│       ├── activity.py      # Activity log
-│       └── ...
-├── frontend/
-│   ├── src/
-│   │   ├── pages/           # Feed, Search, Board, Config, Profile, Admin
-│   │   ├── components/      # Layout, Sidebar, Toast, Logo
-│   │   ├── store/           # Zustand auth store
-│   │   └── api/             # apiFetch client
-│   ├── Dockerfile
-│   └── vite.config.ts
-├── docker-compose.yml
-└── nginx.conf
+backend/
+  main.py                  FastAPI app, startup, admin bootstrap
+  config.py                Settings from environment variables
+  models.py, database.py   SQLAlchemy models, engine, lightweight migrations
+  limiter.py               Per-visitor rate limiting
+  routers/                 auth, jobs, search, saved_jobs, schedule, user_router,
+                           activity, analytics, admin, config_router
+  services/
+    pipeline_service.py    Search: scrape, dedupe, score, summary email
+    gemini_client.py       Model fallback, quota holds and pacing
+    scorer.py              Match scoring prompt
+    tailor_service.py      Cover letter, suggestions, interview prep
+    job_scraper.py         LinkedIn via jobspy, plus Adzuna
+    adzuna_scraper.py      Adzuna API client with caching and a daily cap
+    email_service.py       All outgoing email
+    scheduler.py           Daily searches, deadline reminders, expiry checks
+  tests/                   pytest suite
+frontend/
+  src/pages/               Feed, Search, Saved, Board, Analytics, Settings, Profile,
+                           Docs, Support, Privacy, Changelog, admin/
+  src/components/          Layout, Sidebar, JobCard, JobDrawer, Toast
+  src/releases.ts          Patch notes data
+  nginx.conf               Serves the app and proxies /api to the backend
+scripts/deploy.sh          Server deploy script
+docker-compose.yml         Self-hosting stack
 ```
