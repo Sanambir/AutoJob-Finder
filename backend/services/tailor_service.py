@@ -1,5 +1,6 @@
 """
-Tailoring service — called directly by the search pipeline and /tailor router.
+Cover letters, resume suggestions and interview prep. Generated only when the
+user asks for them from the job drawer (see routers/jobs.py).
 """
 from typing import List
 from google import genai
@@ -10,6 +11,11 @@ import asyncio
 
 # Module-level singleton — created once, reused for every call
 _client = genai.Client(api_key=GOOGLE_API_KEY) if GOOGLE_API_KEY else None
+
+# Send the whole resume (work history included), like the scorer does. The caps
+# only guard against pathological input; real resumes and postings fit easily.
+RESUME_LIMIT = 15_000
+JOB_DESCRIPTION_LIMIT = 6_000
 
 SUGGESTIONS_PROMPT = """You are an elite resume coach and ATS specialist. Analyze the resume against the job description and produce a numbered list of **specific, actionable edits** the applicant should make to improve their match score.
 
@@ -43,7 +49,7 @@ Rules:
 JOB DESCRIPTION:
 {job_description}
 
-APPLICANT RESUME (first 1500 chars):
+APPLICANT RESUME:
 {resume_snippet}
 
 Write the cover letter now:"""
@@ -69,7 +75,7 @@ COMPANY: {company}
 JOB DESCRIPTION:
 {job_description}
 
-APPLICANT RESUME (first 2000 chars):
+APPLICANT RESUME:
 {resume_snippet}
 
 Write the interview prep guide now:"""
@@ -92,8 +98,8 @@ async def generate_interview_prep(
         contents=INTERVIEW_PREP_PROMPT.format(
             job_title=job_title,
             company=company_name,
-            job_description=job_description[:2500],
-            resume_snippet=resume[:2000],
+            job_description=job_description[:JOB_DESCRIPTION_LIMIT],
+            resume_snippet=resume[:RESUME_LIMIT],
         ),
         config=cfg,
     )
@@ -120,14 +126,13 @@ async def tailor_documents(
     cfg = types.GenerateContentConfig(temperature=0.4)
     missing = ", ".join(missing_skills) if missing_skills else "none identified"
 
-    # Run both Gemini calls concurrently — cuts tailoring time roughly in half
     async def _suggestions():
         r = await gemini_call_with_retry(
             _client.models.generate_content,
             model=GEMINI_MODEL,
             contents=SUGGESTIONS_PROMPT.format(
-                resume=resume[:3000],
-                job_description=job_description[:2500],
+                resume=resume[:RESUME_LIMIT],
+                job_description=job_description[:JOB_DESCRIPTION_LIMIT],
                 missing_skills=missing,
             ),
             config=cfg,
@@ -142,8 +147,8 @@ async def tailor_documents(
                 name=applicant_name,
                 job_title=job_title,
                 company=company_name,
-                job_description=job_description[:2000],
-                resume_snippet=resume[:2000],
+                job_description=job_description[:JOB_DESCRIPTION_LIMIT],
+                resume_snippet=resume[:RESUME_LIMIT],
             ),
             config=cfg,
         )
