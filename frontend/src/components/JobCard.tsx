@@ -1,7 +1,7 @@
-import type { Job } from '../types'
+import type { JobSummary } from '../types'
 import StatusBadge from './StatusBadge'
 
-const IN_PROGRESS: Job['status'][] = ['queued', 'scoring', 'tailoring', 'emailing']
+const IN_PROGRESS: JobSummary['status'][] = ['queued', 'scoring', 'tailoring', 'emailing']
 
 function ScoreRing({ score }: { score: number }) {
   const color = score >= 80 ? '#34d399' : score >= 60 ? '#fbbf24' : '#f87171'
@@ -27,7 +27,7 @@ function deadlineBadge(dateStr: string | null) {
 }
 
 interface Props {
-  job: Job
+  job: JobSummary
   bookmarked?: boolean
   onClick: () => void
   onBookmark?: () => void

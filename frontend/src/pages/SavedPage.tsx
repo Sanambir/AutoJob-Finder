@@ -1,20 +1,20 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiFetch } from '../api/client'
-import type { Job } from '../types'
+import type { JobSummary } from '../types'
 import JobCard from '../components/JobCard'
 import JobDrawer from '../components/JobDrawer'
 import { useToast } from '../components/Toast'
 
 export default function SavedPage() {
-  const [selectedJob, setSelectedJob] = useState<Job | null>(null)
+  const [selectedJob, setSelectedJob] = useState<JobSummary | null>(null)
   const toast = useToast()
   const qc = useQueryClient()
 
-  // /saved returns Job[] directly
+  // /saved returns job summaries directly
   const { data: saved = [], isLoading } = useQuery({
     queryKey: ['saved-full'],
-    queryFn: () => apiFetch<Job[]>('/saved'),
+    queryFn: () => apiFetch<JobSummary[]>('/saved'),
   })
 
   async function unbookmark(jobId: string) {

@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { DndContext, DragEndEvent, DragOverlay, DragStartEvent, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core'
 import { useDroppable, useDraggable } from '@dnd-kit/core'
 import { apiFetch } from '../api/client'
-import type { Job, KanbanStage, JobsPage } from '../types'
+import type { JobSummary, KanbanStage, JobsPage } from '../types'
 import StatusBadge from '../components/StatusBadge'
 import JobDrawer from '../components/JobDrawer'
 import { useToast } from '../components/Toast'
@@ -16,7 +16,7 @@ const STAGES: { id: KanbanStage; label: string; color: string }[] = [
   { id: 'rejected',   label: 'Rejected',   color: '#f87171' },
 ]
 
-function KanbanCard({ job, onClick }: { job: Job; onClick: () => void }) {
+function KanbanCard({ job, onClick }: { job: JobSummary; onClick: () => void }) {
   const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({ id: job.id })
   const style = transform
     ? { transform: `translate(${transform.x}px, ${transform.y}px)`, opacity: isDragging ? 0.4 : 1 }
@@ -56,7 +56,7 @@ function KanbanCard({ job, onClick }: { job: Job; onClick: () => void }) {
   )
 }
 
-function KanbanColumn({ stage, jobs, onClick }: { stage: typeof STAGES[0]; jobs: Job[]; onClick: (j: Job) => void }) {
+function KanbanColumn({ stage, jobs, onClick }: { stage: typeof STAGES[0]; jobs: JobSummary[]; onClick: (j: JobSummary) => void }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id })
 
   return (
@@ -90,8 +90,8 @@ function KanbanColumn({ stage, jobs, onClick }: { stage: typeof STAGES[0]; jobs:
 }
 
 export default function BoardPage() {
-  const [selectedJob, setSelectedJob] = useState<Job | null>(null)
-  const [activeJob, setActiveJob] = useState<Job | null>(null)
+  const [selectedJob, setSelectedJob] = useState<JobSummary | null>(null)
+  const [activeJob, setActiveJob] = useState<JobSummary | null>(null)
   const [savedOnly, setSavedOnly] = useState(false)
   const toast = useToast()
   const qc = useQueryClient()
@@ -106,7 +106,7 @@ export default function BoardPage() {
 
   const { data: savedIds = [] } = useQuery({
     queryKey: ['saved'],
-    queryFn: () => apiFetch<Job[]>('/saved'),
+    queryFn: () => apiFetch<JobSummary[]>('/saved'),
   })
 
   const savedSet = new Set(savedIds.map(s => s.id))
@@ -159,7 +159,12 @@ export default function BoardPage() {
       <header className="flex-shrink-0 px-4 py-4 md:px-8 md:py-5 border-b border-white/[0.03] bg-[#111111] flex items-center justify-between">
         <div>
           <h1 className="text-white font-bold text-2xl tracking-tight">Board</h1>
-          <p className="text-white/40 text-sm mt-1">{jobs.length} jobs</p>
+          <p className="text-white/40 text-sm mt-1">
+            {jobs.length} jobs
+            {!savedOnly && (data?.total ?? 0) > allJobs.length && (
+              <span className="text-white/25"> · showing the newest {allJobs.length} of {data!.total}</span>
+            )}
+          </p>
         </div>
         <button
           onClick={() => setSavedOnly(s => !s)}

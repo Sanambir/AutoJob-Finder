@@ -14,10 +14,11 @@ def test_saved_list_has_the_same_fields_as_the_job_list(client):
 
     saved = client.get("/api/saved").json()
     assert len(saved) == 1
-    job = client.get(f"/api/jobs/{job_id}").json()
-    assert saved[0] == job
+    listed = client.get("/api/jobs").json()["jobs"][0]
+    assert saved[0] == listed          # same summary shape as the Feed
     assert saved[0]["deadline"] == "2027-01-15"
-    assert saved[0]["interview_prep"] == "Q1: Tell me about yourself"
+    assert "interview_prep" not in saved[0]   # heavy text only in GET /jobs/{id}
+    assert client.get(f"/api/jobs/{job_id}").json()["interview_prep"] == "Q1: Tell me about yourself"
     assert saved[0]["is_expired"] is True
     assert saved[0]["resume_id"] == "resume-123"
 

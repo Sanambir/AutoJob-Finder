@@ -1,3 +1,4 @@
+import os
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -81,11 +82,19 @@ def _reset_orphaned_jobs():
         db.close()
 
 
+# Swagger/ReDoc and the OpenAPI schema are off unless ENABLE_API_DOCS=true:
+# in production /docs belongs to the app's own Docs page, and the schema maps
+# every endpoint for anyone who asks.
+_API_DOCS = os.getenv("ENABLE_API_DOCS", "false").lower() == "true"
+
 app = FastAPI(
     title="WorkfinderX",
     description="Automated job-discovery, matching & document-tailoring API",
-    version="3.0.0",
+    version="3.1.2",
     lifespan=lifespan,
+    docs_url="/docs" if _API_DOCS else None,
+    redoc_url="/redoc" if _API_DOCS else None,
+    openapi_url="/openapi.json" if _API_DOCS else None,
 )
 
 # ── Rate limiter ───────────────────────────────────────────────────────────────
