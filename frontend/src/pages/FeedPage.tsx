@@ -399,7 +399,7 @@ export default function FeedPage() {
                 <div className="w-8 h-8 rounded-full bg-white/10 text-white/40 text-sm font-black flex items-center justify-center flex-shrink-0">3</div>
                 <div className="flex-1 min-w-0">
                   <p className="text-white font-semibold text-sm mb-0.5">Review your matches</p>
-                  <p className="text-white/40 text-xs">Jobs appear here as they're scored. Each card shows a match %, missing skills, and a tailored cover letter for high matches.</p>
+                  <p className="text-white/40 text-xs">Jobs appear here as they're scored. Each card shows a match % and missing skills. Open a job to generate a tailored cover letter.</p>
                 </div>
                 <div className="flex-shrink-0 px-3 py-1.5 text-white/20 text-xs font-bold">
                   Waiting…
@@ -411,8 +411,8 @@ export default function FeedPage() {
             <div className="mt-6 grid grid-cols-1 sm:grid-cols-3 gap-3">
               {[
                 { icon: 'psychology', text: 'AI scores every job 0–100% against your resume' },
-                { icon: 'description', text: 'Cover letters and resume tips generated for top matches' },
-                { icon: 'mail', text: 'Optionally emails applications to you automatically' },
+                { icon: 'description', text: 'Cover letters and resume tips generated on demand for any job' },
+                { icon: 'mail', text: 'Optionally emails you one summary of your best matches' },
               ].map(({ icon, text }) => (
                 <div key={icon} className="flex items-start gap-3 p-3 bg-white/[0.02] rounded-xl border border-white/[0.04]">
                   <span className="material-symbols-outlined text-white/25 flex-shrink-0" style={{ fontSize: 18 }}>{icon}</span>

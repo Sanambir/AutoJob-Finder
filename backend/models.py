@@ -22,6 +22,7 @@ class User(Base):
     active_resume_id = Column(String, nullable=True)  # FK to Resume.id (set after table created)
     password_reset_token  = Column(String, nullable=True)
     reset_token_expiry    = Column(DateTime(timezone=True), nullable=True)
+    reset_attempts        = Column(Integer, default=0, nullable=False)  # wrong codes entered for the current reset token
     failed_login_attempts = Column(Integer, default=0, nullable=False)
     locked_until          = Column(String, nullable=True)   # ISO UTC datetime string
     is_verified           = Column(Boolean, default=False, nullable=False)

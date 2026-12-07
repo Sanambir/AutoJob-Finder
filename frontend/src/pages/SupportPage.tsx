@@ -5,7 +5,7 @@ import { useAuthStore } from '../store/auth'
 const FAQS = [
   {
     q: 'How does the job scoring work?',
-    a: 'WorkfinderX sends your resume and each job description to Google Gemini AI, which returns a match score from 0–100% along with reasoning and a list of skills you\'re missing. Jobs that score above your match threshold (default 75%) are eligible for resume tailoring and cover letter generation.',
+    a: 'WorkfinderX sends your resume and each job description to Google Gemini AI, which returns a match score from 0–100% along with reasoning and a list of skills you\'re missing. Jobs that score above your match threshold (default 75%) are included in your match email. You can generate a cover letter and resume suggestions for any job from its detail panel.',
   },
   {
     q: 'Why am I getting 0 results from a search?',
@@ -21,7 +21,7 @@ const FAQS = [
   },
   {
     q: 'The pipeline ran but I didn\'t receive an email — what happened?',
-    a: 'Check the job card in the Feed — if it shows "scored" instead of "emailed", the email step was skipped or failed. Open the job drawer to see the error message. Common causes: SMTP not configured, recipient email invalid, or the Resend API rate limit was hit. You can still view the cover letter and resume suggestions in the job drawer.',
+    a: 'Check the job card in the Feed — if it shows "scored" instead of "emailed", the email step was skipped or failed. Open the job drawer to see the error message. Common causes: SMTP not configured, your email address not yet verified, or the Resend API rate limit was hit.',
   },
   {
     q: 'How do I use Resume A/B testing?',
@@ -29,7 +29,7 @@ const FAQS = [
   },
   {
     q: 'What does "below threshold" mean?',
-    a: 'When a job scores below your match threshold (default 75%), it is marked "below threshold" and skipped for tailoring and emailing — to avoid wasting AI credits on poor matches. You can lower your threshold in Config, or bulk-delete low-match jobs from the Feed.',
+    a: 'When a job scores below your match threshold (default 75%), it is marked "below threshold" and left out of the match email. You can still open it and generate a cover letter. You can lower your threshold in Config, or bulk-delete low-match jobs from the Feed.',
   },
   {
     q: 'Can I delete all my jobs and start fresh?',
