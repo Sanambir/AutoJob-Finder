@@ -13,9 +13,21 @@ export interface Release {
 
 export const RELEASES: Release[] = [
   {
-    version: '3.1.1',
+    version: '3.1.2',
     date: 'December 2026',
     label: 'latest',
+    sections: [
+      {
+        type: 'fixed',
+        items: [
+          'Busy days no longer end in "AI limit reached" errors after about 20 scored jobs. Scoring now spreads the work across several AI models and paces its requests, so it can score many more jobs per day.',
+        ],
+      },
+    ],
+  },
+  {
+    version: '3.1.1',
+    date: 'December 2026',
     sections: [
       {
         type: 'fixed',

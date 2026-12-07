@@ -1,13 +1,13 @@
 """
-Scoring service — called directly by both the /score router and the search pipeline.
-Avoids the self-calling HTTP loop that caused silent failures.
+Scores a resume against a job description. Used by the search pipeline,
+retries and admin rescoring; runs on config.SCORING_MODELS.
 """
 import json
 import re
 from google import genai
 from google.genai import types
-from config import GOOGLE_API_KEY, GEMINI_MODEL
-from services.gemini_retry import gemini_call_with_retry
+from config import GOOGLE_API_KEY, SCORING_MODELS
+from services.gemini_client import generate
 
 # Module-level singleton — created once, reused for every call
 _client = genai.Client(api_key=GOOGLE_API_KEY) if GOOGLE_API_KEY else None
@@ -47,9 +47,9 @@ async def score_resume(resume: str, job_description: str) -> dict:
 
     prompt = SCORING_PROMPT.format(resume=resume, job_description=job_description)
 
-    response = await gemini_call_with_retry(
-        _client.models.generate_content,
-        model=GEMINI_MODEL,
+    response = await generate(
+        _client,
+        SCORING_MODELS,
         contents=prompt,
         config=types.GenerateContentConfig(
             temperature=0.1,

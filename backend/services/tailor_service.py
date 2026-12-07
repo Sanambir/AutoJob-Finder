@@ -5,8 +5,8 @@ user asks for them from the job drawer (see routers/jobs.py).
 from typing import List
 from google import genai
 from google.genai import types
-from config import GOOGLE_API_KEY, GEMINI_MODEL
-from services.gemini_retry import gemini_call_with_retry
+from config import GOOGLE_API_KEY, TAILOR_MODELS
+from services.gemini_client import generate
 import asyncio
 
 # Module-level singleton — created once, reused for every call
@@ -92,9 +92,9 @@ async def generate_interview_prep(
         raise ValueError("GOOGLE_API_KEY not configured")
 
     cfg = types.GenerateContentConfig(temperature=0.3)
-    r = await gemini_call_with_retry(
-        _client.models.generate_content,
-        model=GEMINI_MODEL,
+    r = await generate(
+        _client,
+        TAILOR_MODELS,
         contents=INTERVIEW_PREP_PROMPT.format(
             job_title=job_title,
             company=company_name,
@@ -127,9 +127,9 @@ async def tailor_documents(
     missing = ", ".join(missing_skills) if missing_skills else "none identified"
 
     async def _suggestions():
-        r = await gemini_call_with_retry(
-            _client.models.generate_content,
-            model=GEMINI_MODEL,
+        r = await generate(
+            _client,
+            TAILOR_MODELS,
             contents=SUGGESTIONS_PROMPT.format(
                 resume=resume[:RESUME_LIMIT],
                 job_description=job_description[:JOB_DESCRIPTION_LIMIT],
@@ -140,9 +140,9 @@ async def tailor_documents(
         return (r.text or "").strip()
 
     async def _cover_letter():
-        r = await gemini_call_with_retry(
-            _client.models.generate_content,
-            model=GEMINI_MODEL,
+        r = await generate(
+            _client,
+            TAILOR_MODELS,
             contents=COVER_LETTER_PROMPT.format(
                 name=applicant_name,
                 job_title=job_title,
