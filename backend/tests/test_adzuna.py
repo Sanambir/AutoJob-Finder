@@ -1,7 +1,4 @@
-"""Adzuna: only the returned jobs get their tracking links resolved, in parallel, within a budget."""
-import threading
-import time
-
+"""Adzuna client: one API call per query, cached, with correct remote handling."""
 import pytest
 
 from services import adzuna_scraper as az
@@ -13,7 +10,7 @@ def _api_payload(n=50):
             "title": f"Job {i}",
             "company": {"display_name": "Acme"},
             "location": {"display_name": "Remote"},
-            "redirect_url": f"https://www.adzuna.com/land/ad/{i}",
+            "redirect_url": f"https://www.adzuna.com/details/{i}",
             "description": "desc",
             "created": "2026-12-01T00:00:00Z",
         }
@@ -34,78 +31,39 @@ class _FakeResponse:
 
 @pytest.fixture
 def adzuna(monkeypatch):
-    """Fake Adzuna API + link resolution. Returns a dict to tune behaviour and inspect calls."""
-    state = {"api_calls": 0, "resolved": [], "delay": 0.0, "fail": set(), "slow": set()}
-    lock = threading.Lock()
+    """Fake Adzuna API. Returns a dict for inspecting calls."""
+    state = {"api_calls": 0}
 
     def fake_get(url, params=None, timeout=None):
         state["api_calls"] += 1
         state["params"] = params
         return _FakeResponse(_api_payload())
 
-    def fake_resolve(client, redirect_url):
-        with lock:
-            state["resolved"].append(redirect_url)
-        job_no = redirect_url.rsplit("/", 1)[1]
-        time.sleep(5 if job_no in state["slow"] else state["delay"])
-        if job_no in state["fail"]:
-            return redirect_url, "job board"
-        return f"https://www.indeed.com/viewjob?jk={job_no}", "indeed"
-
     monkeypatch.setenv("ADZUNA_APP_ID", "id")
     monkeypatch.setenv("ADZUNA_APP_KEY", "key")
     monkeypatch.setattr(az.httpx, "get", fake_get)
-    monkeypatch.setattr(az, "_resolve_url", fake_resolve)
     monkeypatch.setattr(az, "_cache", {})
-    monkeypatch.setattr(az, "_resolved", {})
     monkeypatch.setattr(az, "_daily", {})
     return state
 
 
-def test_only_returned_jobs_are_resolved(adzuna):
-    jobs = az.scrape_adzuna("python", results_wanted=10)
-    assert len(jobs) == 10
-    assert len(adzuna["resolved"]) == 10
-    assert jobs[0]["url"] == "https://www.indeed.com/viewjob?jk=0"
-    assert jobs[0]["platform"] == "indeed"
-
-
-def test_links_resolve_in_parallel(adzuna):
-    adzuna["delay"] = 0.5
-    start = time.monotonic()
-    az.scrape_adzuna("python", results_wanted=10)
-    # Ten 0.5s lookups one after another would take 5s.
-    assert time.monotonic() - start < 2
-
-
-def test_slow_links_keep_the_redirect_and_do_not_block(adzuna, monkeypatch):
-    monkeypatch.setattr(az, "_RESOLVE_BUDGET", 1)
-    adzuna["slow"] = {"3"}
-    start = time.monotonic()
-    jobs = az.scrape_adzuna("python", results_wanted=5)
-    assert time.monotonic() - start < 3
-    assert jobs[3]["url"] == "https://www.adzuna.com/land/ad/3"
-    assert jobs[2]["url"] == "https://www.indeed.com/viewjob?jk=2"
-
-
-def test_cache_hits_reuse_resolved_links_and_retry_failures(adzuna):
-    adzuna["fail"] = {"1"}
-    first = az.scrape_adzuna("python", results_wanted=3)
-    assert first[1]["url"] == "https://www.adzuna.com/land/ad/1"
+def test_returns_requested_number_from_one_cached_batch(adzuna):
+    first = az.scrape_adzuna("python", results_wanted=10)
+    second = az.scrape_adzuna("python", results_wanted=5)
+    assert len(first) == 10 and len(second) == 5
     assert adzuna["api_calls"] == 1
-
-    adzuna["fail"] = set()
-    adzuna["resolved"].clear()
-    second = az.scrape_adzuna("python", results_wanted=3)
-    assert adzuna["api_calls"] == 1                                   # served from cache
-    assert adzuna["resolved"] == ["https://www.adzuna.com/land/ad/1"]  # only the failed one retried
-    assert second[1]["url"] == "https://www.indeed.com/viewjob?jk=1"
+    assert first[0]["url"] == "https://www.adzuna.com/details/0"
+    assert first[0]["platform"] == "job board"
 
 
-def test_cached_batch_is_not_mutated(adzuna):
-    az.scrape_adzuna("python", results_wanted=5)
-    (cached, _ts), = az._cache.values()
-    assert all(j["url"].startswith("https://www.adzuna.com/") for j in cached)
+def test_no_extra_requests_per_job(adzuna, monkeypatch):
+    # Links used to be followed one HEAD request at a time, which made
+    # searches time out. Only the single API call may hit the network.
+    def boom(*a, **k):
+        raise AssertionError("unexpected HTTP request")
+    monkeypatch.setattr(az.httpx, "head", boom)
+    monkeypatch.setattr(az.httpx, "Client", boom)
+    assert len(az.scrape_adzuna("python", results_wanted=10)) == 10
 
 
 def test_remote_searches_do_not_send_where_remote(adzuna):

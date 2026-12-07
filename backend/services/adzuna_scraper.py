@@ -10,8 +10,10 @@ Caching strategy:
   - Results cached for 6 hours by (keywords, location, country) key.
   - Always fetches 50 results (API max) regardless of results_wanted so the
     cache serves multiple users with similar queries from one API call.
-  - Tracking links are resolved to real posting URLs only for the jobs a
-    search returns, in parallel (see _with_real_urls).
+  - Job links point at Adzuna's own details page (adzuna.com/details/<id>),
+    which links on to the original posting. Adzuna used to return redirect
+    links we followed to the real URL; it no longer does (checked Dec 2026),
+    so links are stored as returned.
   - Daily call counter hard-caps at 240/day (leaves 10 buffer on the 250 free
     tier). Once the cap is hit the scraper returns [] gracefully.
 """
@@ -19,7 +21,6 @@ import logging
 import os
 import time
 import datetime
-from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Dict, List, Optional, Tuple
 
 import httpx
@@ -115,88 +116,6 @@ def _set_cache(key: Tuple, results: List[dict]):
     _cache[key] = (results, time.time())
 
 
-def _detect_platform(url: str) -> str:
-    """Infer the real job board from the resolved URL."""
-    u = url.lower()
-    if "indeed.com"       in u: return "indeed"
-    if "linkedin.com"     in u: return "linkedin"
-    if "glassdoor.com"    in u: return "glassdoor"
-    if "ziprecruiter.com" in u: return "ziprecruiter"
-    if "monster.com"      in u: return "monster"
-    if "reed.co.uk"       in u: return "reed"
-    if "totaljobs.com"    in u: return "totaljobs"
-    if "jobsite.co.uk"    in u: return "jobsite"
-    if "seek.com.au"      in u: return "seek"
-    if "seek.co.nz"       in u: return "seek"
-    if "careerone.com.au" in u: return "careerone"
-    if "naukri.com"       in u: return "naukri"
-    if "shine.com"        in u: return "shine"
-    if "stepstone.de"     in u: return "stepstone"
-    if "xing.com"         in u: return "xing"
-    return "job board"
-
-
-_RESOLVE_WORKERS = 10           # parallel HEAD requests
-_RESOLVE_TIMEOUT = 5            # seconds per link
-_RESOLVE_BUDGET = 20            # seconds for the whole batch
-_MAX_RESOLVED = 5000
-
-# Adzuna redirect URL -> (real posting URL, platform). Survives cache refreshes,
-# so a job seen in an earlier search is never resolved twice.
-_resolved: Dict[str, Tuple[str, str]] = {}
-
-
-def _resolve_url(client: httpx.Client, redirect_url: str) -> Tuple[str, str]:
-    """
-    Follow Adzuna's tracking redirect to get the real job posting URL.
-    Returns (resolved_url, platform_name), or the redirect itself on failure.
-    """
-    try:
-        resp = client.head(redirect_url)
-        final_url = str(resp.url)
-        return final_url, _detect_platform(final_url)
-    except Exception:
-        return redirect_url, "job board"
-
-
-def _with_real_urls(jobs: List[dict]) -> List[dict]:
-    """
-    Return copies of `jobs` with Adzuna redirect URLs replaced by the real
-    posting URL. Only the jobs actually returned are resolved, in parallel and
-    within _RESOLVE_BUDGET seconds; anything slower keeps the redirect URL,
-    which still works when clicked.
-    """
-    out = [dict(j) for j in jobs]
-    pending = [j for j in out if j["url"] and j["url"] not in _resolved]
-
-    if pending:
-        if len(_resolved) > _MAX_RESOLVED:
-            _resolved.clear()
-        client = httpx.Client(follow_redirects=True, timeout=_RESOLVE_TIMEOUT)
-        pool = ThreadPoolExecutor(max_workers=_RESOLVE_WORKERS)
-        try:
-            futures = {pool.submit(_resolve_url, client, j["url"]): j["url"] for j in pending}
-            done, not_done = wait(futures, timeout=_RESOLVE_BUDGET)
-            for fut in done:
-                redirect = futures[fut]
-                real_url, platform = fut.result()
-                if real_url != redirect:   # remember successes only; retry failures next time
-                    _resolved[redirect] = (real_url, platform)
-            if not_done:
-                logger.info("[adzuna] %d links not resolved in time, keeping redirects", len(not_done))
-        finally:
-            # Don't wait for stragglers; closing the client makes them fail fast
-            # (handled in _resolve_url) and their results are ignored.
-            pool.shutdown(wait=False, cancel_futures=True)
-            client.close()
-
-    for job in out:
-        hit = _resolved.get(job["url"])
-        if hit:
-            job["url"], job["platform"] = hit
-    return out
-
-
 def _fetch_from_api(
     keywords: str,
     location: str,
@@ -259,7 +178,7 @@ def _fetch_from_api(
             "title":       (item.get("title") or "").strip(),
             "company":     (company.get("display_name") or "").strip() if isinstance(company, dict) else "",
             "location":    (loc.get("display_name") or location).strip() if isinstance(loc, dict) else location,
-            "url":         redirect,   # resolved later, only for jobs we return
+            "url":         redirect,
             "description": (item.get("description") or "No description available").strip(),
             "platform":    "job board",
             "date_posted": item.get("created", ""),
@@ -289,7 +208,7 @@ def scrape_adzuna(
     # 1. Try cache first
     cached = _get_cached(key)
     if cached is not None:
-        return _with_real_urls(cached[:results_wanted])
+        return cached[:results_wanted]
 
     # 2. Check daily cap before making an API call
     if _calls_today() >= _MAX_DAILY_CALLS:
@@ -307,4 +226,4 @@ def scrape_adzuna(
     if _calls_today() >= 200:
         logger.warning("[adzuna] Approaching daily limit: %d/250 calls used", _calls_today())
 
-    return _with_real_urls(results[:results_wanted])
+    return results[:results_wanted]
