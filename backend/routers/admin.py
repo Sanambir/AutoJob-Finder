@@ -375,7 +375,7 @@ def admin_delete_job(
 @router.get("/system")
 def system_health(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     from config import (
-        SMTP_EMAIL, SMTP_PASSWORD, GOOGLE_API_KEY, GEMINI_MODEL,
+        SMTP_EMAIL, SMTP_PASSWORD, GOOGLE_API_KEY, SCORING_MODELS, TAILOR_MODELS,
         FRONTEND_URL, COOKIE_SECURE, SECRET_KEY,
     )
     from services.scheduler import scheduler
@@ -433,7 +433,7 @@ def system_health(admin: User = Depends(require_admin), db: Session = Depends(ge
         },
         "gemini": {
             "configured": bool(GOOGLE_API_KEY),
-            "model": GEMINI_MODEL,
+            "model": f"Scoring: {', '.join(SCORING_MODELS)} · Writing: {', '.join(TAILOR_MODELS)}",
             "key_preview": (GOOGLE_API_KEY[:6] + "…") if GOOGLE_API_KEY else None,
         },
         "scheduler": {

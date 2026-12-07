@@ -6,7 +6,37 @@ load_dotenv()
 
 # AI Configuration
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY", "")
-GEMINI_MODEL   = os.getenv("GEMINI_MODEL", "gemini-3-flash-preview")
+
+
+def _model_list(name: str, default: list) -> list:
+    models = [m.strip() for m in os.getenv(name, "").split(",") if m.strip()]
+    return models or default
+
+
+# Ordered fallback lists; each model has its own free-tier quota (see
+# services/gemini_client.py). Scoring is the high-volume path, so it uses the
+# Flash Lite models (15 req/min, 500 req/day each on the free tier).
+# Cover letters and interview prep only run on demand, so they use the
+# stronger Flash models (5 req/min, 20 req/day each).
+SCORING_MODELS = _model_list("SCORING_MODELS", ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"])
+TAILOR_MODELS  = _model_list("TAILOR_MODELS", ["gemini-3-flash-preview", "gemini-3.8-flash", "gemini-3.6-flash"])
+
+
+def _rpm_table(raw: str) -> dict:
+    table = {"gemini-3.5-flash-lite": 15, "gemini-3.1-flash-lite": 15, "*": 5}
+    for item in raw.split(","):
+        if "=" in item:
+            model, _, value = item.partition("=")
+            try:
+                table[model.strip()] = int(value)
+            except ValueError:
+                pass
+    return table
+
+
+# Requests-per-minute budget per model ("*" = any other model). Override with
+# e.g. GEMINI_RPM="gemini-3-flash-preview=1000,*=1000" after enabling billing.
+GEMINI_RPM = _rpm_table(os.getenv("GEMINI_RPM", ""))
 
 # Auth
 # The JWT signing key must be set explicitly. Falling back to a known string

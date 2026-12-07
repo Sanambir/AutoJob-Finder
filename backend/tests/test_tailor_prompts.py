@@ -18,12 +18,13 @@ RESUME = (
 def prompts(monkeypatch):
     sent = []
 
-    async def fake_call(fn, *, model, contents, config):
+    async def fake_generate(client, models, *, contents, config):
+        assert models == tailor_service.TAILOR_MODELS
         sent.append(contents)
         return SimpleNamespace(text="generated")
 
-    monkeypatch.setattr(tailor_service, "_client", SimpleNamespace(models=SimpleNamespace(generate_content=None)))
-    monkeypatch.setattr(tailor_service, "gemini_call_with_retry", fake_call)
+    monkeypatch.setattr(tailor_service, "_client", object())
+    monkeypatch.setattr(tailor_service, "generate", fake_generate)
     return sent
 
 
