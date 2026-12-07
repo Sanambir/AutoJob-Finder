@@ -294,7 +294,7 @@ export default function SearchPage() {
           {/* Auto pipeline toggle */}
           <div className="flex items-center justify-between bg-[#1a1a1a] border border-white/[0.08] rounded-xl px-5 py-4">
             <div>
-              <p className="text-white text-sm font-semibold">Auto Pipeline</p>
+              <p className="text-white text-sm font-semibold">Email summary</p>
               <p className="text-white/40 text-xs mt-0.5">Email me one summary of the jobs that meet my threshold</p>
             </div>
             <button
